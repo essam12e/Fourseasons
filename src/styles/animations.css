@@ -1,0 +1,42 @@
+.season-orbit {
+  animation: season-orbit 14s ease-in-out infinite alternate;
+}
+
+.soft-float {
+  animation: soft-float 5.5s ease-in-out infinite;
+}
+
+.slow-pulse {
+  animation: slow-pulse 4s ease-in-out infinite;
+}
+
+@keyframes season-orbit {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  100% {
+    transform: translate3d(-12px, 14px, 0) rotate(7deg);
+  }
+}
+
+@keyframes soft-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+@keyframes slow-pulse {
+  0%,
+  100% {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}

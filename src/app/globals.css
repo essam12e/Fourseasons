@@ -1,0 +1,117 @@
+@import "tailwindcss";
+@import "../styles/animations.css";
+
+:root {
+  --primary-green: #5dbb1f;
+  --deep-green: #1f5c35;
+  --sky-blue: #16a9d6;
+  --yellow: #f4c400;
+  --orange: #f28c00;
+  --background: #f8faf6;
+  --text-dark: #172018;
+  --white: #ffffff;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--text-dark);
+  --font-sans: var(--font-ibm-plex-arabic), var(--font-tajawal), system-ui,
+    sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  min-height: 100vh;
+  overflow-x: hidden;
+  background:
+    radial-gradient(circle at top left, rgba(22, 169, 214, 0.16), transparent 32rem),
+    linear-gradient(180deg, #ffffff 0%, var(--background) 38%, #ffffff 100%);
+  color: var(--text-dark);
+  font-family: var(--font-ibm-plex-arabic), var(--font-tajawal), system-ui,
+    sans-serif;
+}
+
+a,
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+img {
+  max-width: 100%;
+}
+
+::selection {
+  background: rgba(93, 187, 31, 0.25);
+  color: var(--deep-green);
+}
+
+.container-shell {
+  width: min(1180px, calc(100% - 32px));
+  margin-inline: auto;
+}
+
+.section-padding {
+  padding-block: clamp(72px, 8vw, 118px);
+}
+
+.glass-panel {
+  border: 1px solid rgba(255, 255, 255, 0.74);
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 24px 80px rgba(31, 92, 53, 0.11);
+  backdrop-filter: blur(18px);
+}
+
+.section-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  border-radius: 999px;
+  border: 1px solid rgba(93, 187, 31, 0.2);
+  background: rgba(93, 187, 31, 0.1);
+  padding: 0.45rem 0.85rem;
+  color: var(--deep-green);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.section-title {
+  color: var(--text-dark);
+  font-size: clamp(2rem, 4.4vw, 3.6rem);
+  font-weight: 800;
+  line-height: 1.18;
+  letter-spacing: 0;
+}
+
+.section-lead {
+  color: rgba(23, 32, 24, 0.72);
+  font-size: clamp(1rem, 1.7vw, 1.18rem);
+  line-height: 2;
+}
+
+.focus-ring {
+  outline: none;
+  transition:
+    box-shadow 180ms ease,
+    border-color 180ms ease;
+}
+
+.focus-ring:focus-visible {
+  border-color: var(--sky-blue);
+  box-shadow: 0 0 0 4px rgba(22, 169, 214, 0.18);
+}
+
+@media (max-width: 430px) {
+  .container-shell {
+    width: min(100% - 22px, 1180px);
+  }
+}
