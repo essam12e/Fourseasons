@@ -230,7 +230,7 @@ export class Engine {
     const prev = this.state.wa.state;
     const prevAdapter = this.state.wa.adapter;
     this.state.wa = { ...this.state.wa, state: waState, adapter, version };
-    if (adapter !== prevAdapter && adapter !== 'none') await this.addLog(adapter === 'wajs' ? 'info' : 'warning', 'log.adapter', { adapter });
+    if (adapter !== prevAdapter && adapter !== 'none') await this.addLog(adapter === 'wajs' ? 'info' : 'warning', 'log.adapter', { adapter: adapter === 'wajs' ? 'WA-JS' : 'DOM' });
     if (waState === 'connected') {
       this.queue.resume('whatsapp');
       if (prev !== 'connected') {

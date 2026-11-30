@@ -12,7 +12,7 @@ Everything runs locally. There are no servers, no AI, no analytics and no user a
 
 ## التثبيت (بالعربية)
 
-1. فك ضغط الملف `whatsapp-inventory-saver-v1.0.0.zip` في مجلد دائم على جهازك (لا تحذفه بعد التثبيت).
+1. فك ضغط الملف `whatsapp-inventory-saver-v1.0.1.zip` في مجلد دائم على جهازك (لا تحذفه بعد التثبيت).
 2. افتح Chrome واذهب إلى `chrome://extensions`.
 3. فعّل **وضع المطوّر (Developer mode)** من أعلى اليمين.
 4. اضغط **تحميل إضافة غير مضغوطة (Load unpacked)** واختر المجلد الذي فككته (المجلد الذي يحتوي `manifest.json`).

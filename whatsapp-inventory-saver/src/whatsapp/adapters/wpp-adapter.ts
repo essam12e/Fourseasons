@@ -62,16 +62,30 @@ export class WppAdapter {
   connectionState(): WaConnectionState {
     const W = wpp();
     if (!W || !this.isReady()) return 'loading';
-    try {
-      const authenticated = W.conn.isAuthenticated?.() ?? false;
-      if (!authenticated) return document.querySelector('canvas') ? 'qr' : 'loading';
-      const mainReady = W.conn.isMainReady?.() ?? true;
-      if (!mainReady) return 'loading';
-      const online = typeof W.conn.isOnline === 'function' ? W.conn.isOnline() : true;
-      return online === false ? 'disconnected' : 'connected';
-    } catch {
-      return 'loading';
+    const safe = <T,>(fn: () => T): T | undefined => {
+      try {
+        return fn();
+      } catch {
+        return undefined;
+      }
+    };
+    // NOTE: WA-JS's isMainReady() is a flag set only by the 'conn.main_ready'
+    // event. When WA-JS is injected after WhatsApp finished booting (our case),
+    // that event never fires and the flag stays false forever. So we combine
+    // several independent signals instead of trusting that flag alone.
+    const mainReady = safe(() => W.conn.isMainReady?.()) === true;
+    const mainLoaded = safe(() => W.conn.isMainLoaded?.()) === true;
+    const authenticated = safe(() => W.conn.isAuthenticated?.()) === true;
+    const chatsLoaded = (safe(() => W.whatsapp?.ChatStore?.getModelsArray?.().length) ?? 0) > 0;
+    const uiReady = !!document.querySelector('#pane-side');
+    const up = mainReady || mainLoaded || chatsLoaded || uiReady || (authenticated && !!this.activeChat());
+    if (!up) {
+      const qrVisible = !!document.querySelector('canvas[aria-label], div[data-ref] canvas, [data-ref]');
+      return qrVisible && !authenticated ? 'qr' : 'loading';
     }
+    // Only an explicit "offline" from WhatsApp counts as disconnected.
+    const online = safe(() => W.conn.isOnline?.());
+    return online === false ? 'disconnected' : 'connected';
   }
 
   activeChat(): ChatInfo | null {
