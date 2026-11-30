@@ -32,12 +32,28 @@ const LABEL = `(${[...ARABIC_LABELS, ...ENGLISH_LABELS].join('|')})`;
 /** Separators allowed between the label and the number: spaces : # = - . and an optional "No."/"رقم". */
 const SEPARATOR = `[\\s:#=\\-.]*(?:(?:no|number|رقم)\\.?[\\s:#=\\-.]*)?`;
 const NOT_WORD_BEFORE = '(?<![\\p{L}\\p{N}])';
-const PATTERN = new RegExp(`${NOT_WORD_BEFORE}${LABEL}${SEPARATOR}(\\d{1,20})`, 'giu');
+/**
+ * A SKU token is kept exactly as written: digits and Latin letters, optionally
+ * joined by - . _ / (e.g. 7392-205-2, 12.5, A-179, 179/2). It ends at a space,
+ * an Arabic letter or any other character. It must contain at least one digit.
+ */
+const TOKEN = '([A-Za-z0-9]+(?:[-._/][A-Za-z0-9]+)*)';
+const PATTERN = new RegExp(`${NOT_WORD_BEFORE}${LABEL}${SEPARATOR}${TOKEN}`, 'giu');
 
-/** What may legally follow the SKU digits. */
-const BAD_SUFFIX = /^[\p{L}\p{N}]/u; // 179abc, 179ب
-const DATE_OR_DECIMAL_SUFFIX = /^[/.\-:]\d/; // 179/2024, 17.9, 1-79, 12:30
-const LIST_SUFFIX = /^\s*(?:[/,&+|]|-|و|او|or|and)\s*\d/iu; // 179 / 180, 179 و 180
+/** Another value right after the SKU, separated by spaces: "179 / 180", "179 و 180", "179, 180". */
+const LIST_SUFFIX = /^\s*(?:[/,&+|]|-|و|او|or|and)\s*\d/iu;
+/** Names Windows refuses as file names. */
+const RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
+const MAX_SKU_LENGTH = 40;
+
+/** Make a written SKU safe as a file name while keeping it as written ("/" → "-"). */
+export function sanitizeSku(raw: string): string | null {
+  const sku = raw.replace(/\//g, '-').replace(/^[-._]+|[-._]+$/g, '');
+  if (!sku || sku.length > MAX_SKU_LENGTH) return null;
+  if (!/\d/.test(sku) || /^[0._-]+$/.test(sku) || RESERVED.test(sku)) return null;
+  if (!/^[A-Za-z0-9]+(?:[-._][A-Za-z0-9]+)*$/.test(sku)) return null;
+  return sku;
+}
 
 export interface SkuParserOptions {
   /** Accept a caption that is nothing but a number (e.g. "179"). Off by default. */
@@ -54,16 +70,15 @@ export function extractSku(caption: string | null | undefined, options: SkuParse
 
   for (const match of text.matchAll(PATTERN)) {
     const label = match[1]!;
-    const digits = match[2]!;
+    const sku = sanitizeSku(match[2]!);
     const end = (match.index ?? 0) + match[0].length;
     const rest = text.slice(end);
-
-    if (BAD_SUFFIX.test(rest) || DATE_OR_DECIMAL_SUFFIX.test(rest) || /^0+$/.test(digits)) {
-      invalid.push(digits);
+    if (!sku) {
+      invalid.push(match[2]!);
       continue;
     }
     if (LIST_SUFFIX.test(rest)) listDetected = true;
-    if (!valid.has(digits)) valid.set(digits, label.trim());
+    if (!valid.has(sku)) valid.set(sku, label.trim());
   }
 
   if (valid.size === 1 && !listDetected) {
@@ -76,15 +91,16 @@ export function extractSku(caption: string | null | undefined, options: SkuParse
   if (invalid.length > 0) return { ok: false, reason: 'invalid', candidates: invalid };
 
   if (options.acceptBareNumber) {
-    const bare = /^#?\s*(\d{1,20})$/.exec(text);
-    if (bare && !/^0+$/.test(bare[1]!)) return { ok: true, sku: bare[1]!, label: 'bare-number' };
+    const bare = /^#?\s*([A-Za-z0-9]+(?:[-._/][A-Za-z0-9]+)*)$/.exec(text);
+    const sku = bare ? sanitizeSku(bare[1]!) : null;
+    if (sku) return { ok: true, sku, label: 'bare-number' };
   }
   return { ok: false, reason: 'not_found', candidates: [] };
 }
 
-/** File name for a SKU: digits only + the real image extension. */
+/** File name for a SKU: the SKU exactly as written + the real image extension. */
 export function skuFilename(sku: string, ext: string): string {
-  if (!/^\d{1,20}$/.test(sku)) throw new Error(`Invalid SKU for filename: ${sku}`);
+  if (sanitizeSku(sku) !== sku) throw new Error(`Invalid SKU for filename: ${sku}`);
   if (!/^[a-z0-9]{2,5}$/.test(ext)) throw new Error(`Invalid extension: ${ext}`);
   return `${sku}.${ext}`;
 }

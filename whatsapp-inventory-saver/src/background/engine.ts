@@ -124,11 +124,33 @@ export class Engine {
     for (const t of await this.repo.getTasksByStatus('pending')) {
       this.queue.enqueue(t.msgId, t.timestamp, t.order ?? 0, t.nextAttemptAt ?? 0);
     }
+    await this.reparseReviewQueue();
     const lastJob = await this.repo.getKv<ScanJob>(KV_SCAN_JOB);
     if (lastJob?.active) this.state.scan.status = 'paused';
     this.booted = true;
     await this.addLog('info', 'log.engineStarted', {});
     await this.refreshStats();
+  }
+
+  /**
+   * After an update of the SKU rules, captions that were sent to manual review
+   * may now be recognised: move those back to the download queue.
+   */
+  async reparseReviewQueue(): Promise<number> {
+    let n = 0;
+    for (const t of await this.repo.getTasksByStatus('review')) {
+      const parsed = extractSku(t.caption, { acceptBareNumber: this.settings.acceptBareNumberCaption });
+      if (!parsed.ok) continue;
+      const updated = await this.repo.updateTask(t.msgId, (cur) =>
+        cur.status === 'review' ? { status: 'pending', sku: parsed.sku, skuFailure: undefined } : {},
+      );
+      if (updated?.status === 'pending') {
+        this.queue.enqueue(t.msgId, t.timestamp, t.order ?? 0);
+        n++;
+      }
+    }
+    if (n) await this.addLog('info', 'log.reparsed', { count: n });
+    return n;
   }
 
   applySettings(settings: Settings): void {

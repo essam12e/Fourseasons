@@ -100,7 +100,7 @@ export const ar = {
   'settings.chatsHint': 'لا تُقرأ أي محادثة أخرى. افتح واتساب ويب ثم حمّل قائمة المحادثات.',
   'settings.search': 'بحث…',
   'settings.includeOwn': 'تضمين الصور التي أرسلها أنا',
-  'settings.bareNumber': 'قبول التعليق الذي يحتوي على رقم فقط (مثل "179")',
+  'settings.bareNumber': 'قبول التعليق الذي يحتوي على رقم الصنف فقط بدون كلمة "رقم الصنف" (مثل "179" أو "7392-205")',
   'settings.concurrency': 'عدد التحميلات المتزامنة',
   'settings.maxAttempts': 'الحد الأقصى لمحاولات التحميل',
   'settings.scroll': 'إعدادات التمرير الذكي',
@@ -177,6 +177,7 @@ export const ar = {
   'log.conflictKept': 'تم الإبقاء على الصورة الحالية: {filename}.',
   'log.hashMismatch': 'تنبيه: بصمة الصورة {sku} لا تطابق بصمة واتساب.',
   'log.skuAssigned': 'تم تعيين رقم الصنف يدويًا: {sku}.',
+  'log.reparsed': 'تم التعرف على رقم الصنف في {count} صورة من المراجعة اليدوية — أضيفت للحفظ.',
   'log.dbError': 'خطأ في قاعدة البيانات: {error}',
 };
 
@@ -360,6 +361,7 @@ export const en: Record<StringKey, string> = {
   'log.conflictKept': 'Kept existing image: {filename}.',
   'log.hashMismatch': 'Warning: image hash for {sku} differs from WhatsApp’s hash.',
   'log.skuAssigned': 'SKU assigned manually: {sku}.',
+  'log.reparsed': 'Recognised the SKU of {count} image(s) from manual review — queued for saving.',
   'log.dbError': 'Database error: {error}',
 };
 

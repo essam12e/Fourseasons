@@ -79,7 +79,7 @@ describe('SKU parser – missing SKU (5)', () => {
     ['الساعة 19:30', 'not_found'],
   ])('%j → %s', (caption, reason) => expect(extractSku(caption)).toMatchObject({ ok: false, reason }));
 
-  it.each(['SKU 17/2024', 'SKU 179abc', 'رقم الصنف 0', 'SKU 1.79'])('rejects malformed number %s', (caption) =>
+  it.each(['رقم الصنف 0', 'رقم الصنف ---', 'SKU: ABC', 'رقم الصنف CON'])('rejects values that are not usable SKUs: %s', (caption) =>
     expect(extractSku(caption)).toMatchObject({ ok: false }),
   );
 
@@ -96,13 +96,41 @@ describe('SKU parser – missing SKU (5)', () => {
   });
 });
 
+describe('SKUs with symbols, dots and letters are kept exactly as written', () => {
+  it.each([
+    ['رقم الصنف 7392-205-2 العدد 6', '7392-205-2'],
+    ['رقم الصنف 7394-120 العدد10', '7394-120'],
+    ['رقم الصنف ٧٣٩٤-١٢٠ العدد ١٠', '7394-120'],
+    ['رقم الصنف 7394-120العدد10', '7394-120'],
+    ['رقم الصنف: 12.5 العدد 3', '12.5'],
+    ['SKU 179abc', '179abc'],
+    ['SKU: A-179', 'A-179'],
+    ['SKU 1.79', '1.79'],
+    ['رقم الصنف 179/2 العدد 4', '179-2'], // "/" is not allowed in file names
+    ['رقم الصنف 7392_205', '7392_205'],
+    ['SKU: 179.', '179'], // sentence punctuation is not part of the SKU
+    ['رقم الصنف #7392-205-2', '7392-205-2'],
+  ])('%s → %s', (caption, expected) => expect(sku(caption)).toBe(expected));
+
+  it('still rejects two different SKUs', () => {
+    expect(extractSku('رقم الصنف 7392-205 رقم الصنف 7394-120')).toMatchObject({ ok: false, reason: 'ambiguous' });
+  });
+
+  it('filenames keep the written form', () => {
+    expect(skuFilename('7392-205-2', 'jpg')).toBe('7392-205-2.jpg');
+    expect(skuFilename('12.5', 'png')).toBe('12.5.png');
+    expect(() => skuFilename('a/b', 'jpg')).toThrow();
+  });
+});
+
 describe('dataset and filenames', () => {
   it.each(DATASET)('$caption → $sku', ({ caption, sku: expected }) => expect(sku(caption)).toBe(expected));
 
   it('builds SKU-only filenames', () => {
     expect(skuFilename('179', 'jpg')).toBe('179.jpg');
     expect(skuFilename('0179', 'png')).toBe('0179.png');
-    expect(() => skuFilename('SKU179', 'jpg')).toThrow();
+    expect(() => skuFilename('17 9', 'jpg')).toThrow();
+    expect(sku('SKU: 179')).toBe('179'); // the label word never becomes part of the name
     expect(() => skuFilename('179', 'j/pg')).toThrow();
   });
 });

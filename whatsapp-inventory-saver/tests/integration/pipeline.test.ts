@@ -156,6 +156,29 @@ describe('end-to-end pipeline with the realistic dataset', () => {
     expect(h.engine.state.stats.missingSku).toBe(1);
   });
 
+  it('saves SKUs with symbols as written and re-queues old review items after an update', async () => {
+    const { wa, dir, db } = setup();
+    const h = await bootEngine(db, dir);
+    await h.engine.start();
+    const bridge = await connectWhatsApp(h.engine, wa, CHAT);
+    const a = wa.addMessage(CHAT, { caption: 'رقم الصنف 7392-205-2 العدد 6', image: jpeg(1) });
+    await bridge.deliver(a);
+    await settle(h);
+    expect(dir.names()).toEqual(['7392-205-2.jpg']);
+
+    // A task recorded by the previous version as "invalid" is recovered on restart.
+    const b = wa.addMessage(CHAT, { caption: 'رقم الصنف 7394-120 العدد10', image: jpeg(2) });
+    await h.engine.ingest([b], 'live');
+    await settle(h);
+    await h.repo.updateTask(b.id, { status: 'review', sku: undefined, skuFailure: 'invalid' });
+    await shutdown(h, bridge);
+    const h2 = await bootEngine(db, dir);
+    expect(h2.logCodes()).toContain('log.reparsed');
+    await connectWhatsApp(h2.engine, wa, CHAT);
+    await settle(h2);
+    expect(dir.names()).toEqual(['7392-205-2.jpg', '7394-120.jpg']);
+  });
+
   it('only monitored chats are read (privacy, Mode A and Mode B)', async () => {
     const { wa, dir, db } = setup();
     const h = await bootEngine(db, dir);
