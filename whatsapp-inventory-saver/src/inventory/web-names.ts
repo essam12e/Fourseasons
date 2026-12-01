@@ -59,8 +59,9 @@ export function rankWebNames(raw: string[], max = 8): WebNameCandidates {
     for (const part of strip(text).split(/\s+[|•·]\s+|\s+[-–—]\s+/)) {
       const t = cleanName(part);
       if (t.length < 3 || t.length > 80 || UI_WORDS.has(t.toLowerCase()) || /^[\d\s.,-]+$/.test(t)) continue;
-      const ar = isArabicName(t) ? t : /[؀-ۿ]/.test(t) ? arabicPart(t) : '';
-      if (ar && ar.length >= 3 && isArabicName(ar) && !UI_WORDS.has(ar.toLowerCase())) score.set(ar, (score.get(ar) ?? 0) + weight);
+      // Web titles: keep only the Arabic words (English there is usually a translation, not a size).
+      const ar = isArabicName(t) && !/[A-Za-z]/.test(t) ? t : /[\u0600-\u06FF]/.test(t) ? arabicPart(t) : '';
+      if (ar && ar.length >= 3 && isArabicName(ar) && !/[A-Za-z]/.test(ar) && !UI_WORDS.has(ar.toLowerCase())) score.set(ar, (score.get(ar) ?? 0) + weight);
       else if (!ar) others.set(t, (others.get(t) ?? 0) + weight);
     }
   });

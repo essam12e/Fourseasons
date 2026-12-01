@@ -214,7 +214,7 @@ describe('product names (Arabic only)', () => {
     expect(rowsBySku(h, '123456790')[0]!.qty).toBe(2); // did not stop
     expect(openAlerts(h, 'name-not-found')).toHaveLength(2);
     await expect(h.engine.inventory.updateRow(row.id!, { name: 'Ball bag' })).rejects.toThrow('name_not_arabic');
-    await expect(h.engine.inventory.updateRow(row.id!, { name: 'شنطة Ball' })).rejects.toThrow('name_not_arabic');
+    await expect(h.engine.inventory.updateRow(row.id!, { name: 'Ball شنطة' })).rejects.toThrow('name_not_arabic');
     await h.engine.inventory.updateRow(row.id!, { name: 'شنطة كرات كبيرة' });
     expect(openAlerts(h, 'name-not-found')).toHaveLength(1);
     expect(rowsBySku(h, '123456789')[0]).toMatchObject({ name: 'شنطة كرات كبيرة', nameSource: 'manual' });

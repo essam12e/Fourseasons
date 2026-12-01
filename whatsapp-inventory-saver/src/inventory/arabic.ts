@@ -13,13 +13,24 @@ export function skuFamily(sku: string): string | null {
 }
 
 const ARABIC_LETTER = /[\u0621-\u064A\u0671-\u06D3\u06FA-\u06FF]/;
-const LATIN_LETTER = /[A-Za-z]/;
+const ARABIC_LETTERS_G = /[\u0621-\u064A\u0671-\u06D3\u06FA-\u06FF]/g;
+const LATIN_LETTERS_G = /[A-Za-z]/g;
 
-/** Product names must be Arabic: at least one Arabic letter and no Latin letters. */
+/**
+ * Product names are Arabic: the name must START with an Arabic word and be
+ * mostly Arabic. Sizes, units, models and brands in Latin letters are allowed
+ * inside it ("كسارات مقاس M", "مطارة ماء 750ml", "شنطة Nike كبيرة"), but a
+ * name written in English ("Ball bag") is rejected.
+ */
 export function isArabicName(name: string | null | undefined): boolean {
   if (!name) return false;
   const s = name.trim();
-  return s.length > 0 && s.length <= 120 && ARABIC_LETTER.test(s) && !LATIN_LETTER.test(s);
+  if (s.length === 0 || s.length > 120) return false;
+  const firstWord = s.split(/\s+/)[0] ?? '';
+  if (!ARABIC_LETTER.test(firstWord)) return false;
+  const arabic = (s.match(ARABIC_LETTERS_G) ?? []).length;
+  const latin = (s.match(LATIN_LETTERS_G) ?? []).length;
+  return latin <= arabic;
 }
 
 export function cleanName(name: string): string {
