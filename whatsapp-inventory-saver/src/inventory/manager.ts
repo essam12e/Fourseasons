@@ -447,7 +447,11 @@ export class InventoryManager {
     if (patch.sku !== undefined && patch.sku.trim() !== '' && !sanitizeSku(patch.sku.trim())) throw new InventoryError('invalid_sku');
   }
 
-  async updateRow(id: number, patch: Partial<Pick<InvRow, 'barcode' | 'sku' | 'name' | 'unit' | 'qty' | 'notes'>>): Promise<InvRow> {
+  async updateRow(
+    id: number,
+    patch: Partial<Pick<InvRow, 'barcode' | 'sku' | 'name' | 'unit' | 'qty' | 'notes'>>,
+    nameSource: 'manual' | 'web' = 'manual',
+  ): Promise<InvRow> {
     const row = this.rows.get(id);
     if (!row) throw new InventoryError('row_not_found');
     const clean = { ...patch };
@@ -456,7 +460,7 @@ export class InventoryManager {
     this.validate(clean);
     Object.assign(row, clean);
     if (clean.name !== undefined) {
-      row.nameSource = 'manual';
+      row.nameSource = nameSource;
       row.nameScore = undefined;
     }
     await this.putRow(row);

@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "WhatsApp Inventory Saver",
   "short_name": "Inventory Saver",
-  "version": "1.1.2",
-  "description": "Saves WhatsApp Web product images under their SKU (e.g. 179.jpg) into a local folder. 100% local – no servers, no AI, no analytics.",
+  "version": "1.2.0",
+  "description": "Saves WhatsApp Web product images under their SKU into a local folder and keeps an Excel inventory sheet. Local processing; optional Google Lens name search only on request.",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/icon-16.png",
@@ -23,22 +23,44 @@
     "service_worker": "service-worker.js",
     "type": "module"
   },
-  "permissions": ["storage", "unlimitedStorage", "offscreen", "alarms"],
+  "permissions": [
+    "alarms",
+    "offscreen",
+    "scripting",
+    "storage",
+    "unlimitedStorage"
+  ],
   "content_scripts": [
     {
-      "matches": ["https://web.whatsapp.com/*"],
-      "js": ["scripts/content.js"],
+      "matches": [
+        "https://web.whatsapp.com/*"
+      ],
+      "js": [
+        "scripts/content.js"
+      ],
       "run_at": "document_start",
       "world": "ISOLATED"
     },
     {
-      "matches": ["https://web.whatsapp.com/*"],
-      "js": ["scripts/wpp-config.js", "vendor/wppconnect-wa.js", "scripts/page-bridge.js"],
+      "matches": [
+        "https://web.whatsapp.com/*"
+      ],
+      "js": [
+        "scripts/wpp-config.js",
+        "vendor/wppconnect-wa.js",
+        "scripts/page-bridge.js"
+      ],
       "run_at": "document_end",
       "world": "MAIN"
     }
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
-  }
+  },
+  "optional_host_permissions": [
+    "https://lens.google.com/*",
+    "https://www.google.com/*",
+    "https://www.google.com.sa/*",
+    "https://consent.google.com/*"
+  ]
 }

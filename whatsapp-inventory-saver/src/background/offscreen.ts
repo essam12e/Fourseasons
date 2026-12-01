@@ -148,7 +148,7 @@ async function handleCommand(engine: Engine, repo: Repository, c: UiCommand): Pr
     case 'invCreate':
       return engine.inventory.createNewWorkbook(c.fileName);
     case 'invUpdateRow':
-      return engine.inventory.updateRow(c.id, c.patch);
+      return engine.inventory.updateRow(c.id, c.patch, c.nameSource);
     case 'invAddRow':
       return engine.inventory.addRow(c.row);
     case 'invDeleteRow':

@@ -11,7 +11,7 @@
 // WA-JS cannot hook this fake page, so this exercises the documented DOM
 // fallback adapter. The WA-JS path can only be verified against a real,
 // logged-in WhatsApp Web session.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
@@ -20,7 +20,15 @@ import { loadPlaywright } from './playwright.mjs';
 
 const { chromium } = loadPlaywright();
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const dist = resolve(root, 'dist');
+// The test loads a copy of dist/ whose manifest pre-grants the optional Google
+// origins (a permission prompt cannot be clicked in headless Chrome).
+const dist = mkdtempSync(join(tmpdir(), 'wis-ext-'));
+cpSync(resolve(root, 'dist'), dist, { recursive: true });
+{
+  const m = JSON.parse(readFileSync(join(dist, 'manifest.json'), 'utf8'));
+  m.host_permissions = m.optional_host_permissions;
+  writeFileSync(join(dist, 'manifest.json'), JSON.stringify(m));
+}
 const shots = resolve(root, 'test-results');
 const profile = mkdtempSync(join(tmpdir(), 'wis-e2e-'));
 const CHAT = '966500000000@c.us';
@@ -68,12 +76,32 @@ function log(...a) {
   console.log('[e2e]', ...a);
 }
 
+const lensUploads = [];
 async function launch() {
   const ctx = await chromium.launchPersistentContext(profile, {
     headless: true,
     channel: 'chromium',
     args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
     viewport: { width: 1280, height: 900 },
+  });
+  // Simulated Google Lens: the upload (multipart POST) redirects to a results page with product titles.
+  // Simulated Google Lens: the multipart upload answers with a results page containing product titles.
+  // (Google itself redirects to a results URL; the extension handles both, but redirects cannot be
+  // intercepted reliably for background tabs in this sandbox, which has no access to Google.)
+  await ctx.route('https://lens.google.com/**', (route) => {
+    const body = route.request().postDataBuffer();
+    if (route.request().method() === 'POST') lensUploads.push(body ? body.length : 0);
+    return route.fulfill({
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: `<!doctype html><html lang="ar" dir="rtl"><body><div role="main">
+        <h2>المطابقات المرئية</h2>
+        <a href="https://www.noon.com/saudi-ar/x"><img alt="مطارة ماء رياضية 750 مل - نون"><span>مطارة ماء رياضية 750 مل - نون</span></a>
+        <a href="https://www.amazon.sa/dp/1"><span>مطارة ماء رياضية 750 مل | Amazon.sa</span></a>
+        <a href="https://www.amazon.com/dp/2"><span>Sport Water Bottle 750ml - Amazon.com</span></a>
+        <a href="https://www.google.com/search?q=x"><span>تسجيل الدخول</span></a>
+      </div></body></html>`,
+    });
   });
   await ctx.route('https://web.whatsapp.com/**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: fakeWhatsApp }));
   let [sw] = ctx.serviceWorkers();
@@ -129,6 +157,7 @@ try {
   assert(contexts.includes('OFFSCREEN_DOCUMENT'), 'offscreen engine document is running');
 
   const dash = await ctx.newPage();
+  dash.on('console', (m) => m.text().includes('web-search') && log('dash:', m.text()));
   const errors = [];
   dash.on('pageerror', (e) => errors.push(e.message));
   await dash.goto(`chrome-extension://${extId}/src/dashboard/index.html`);
@@ -286,6 +315,57 @@ print(';'.join(f"{ws.cell(r,3).value}={ws.cell(r,6).value}" for r in range(4, ws
   await dash.waitForTimeout(1200); // let the 150 ms colour transitions finish
   await dash.screenshot({ path: join(shots, 'inventory-dark.png'), fullPage: true });
   await dash.emulateMedia({ colorScheme: 'light' });
+  await dash.waitForTimeout(500);
+
+  // ---- enlarge a picture ----
+  const rowSel = 'tr:has(input[value="179"])';
+  await dash.click(`${rowSel} .thumb-btn`);
+  await dash.waitForSelector('.modal.viewer .viewer-img img');
+  const natural = await dash.$eval('.modal.viewer .viewer-img img', (img) => img.naturalWidth);
+  assert(natural >= 320, `clicking a picture opens the full-size image (${natural}px wide)`);
+  await dash.screenshot({ path: join(shots, 'image-viewer.png') });
+
+  // ---- internet search for the name (simulated Google Lens) ----
+  await dash.click('.modal.viewer button:has-text("بحث بالإنترنت")');
+  try {
+    await dash.waitForSelector('.modal.search .btn.candidate', { timeout: 60_000 });
+  } catch (e) {
+    log('DEBUG modal:', await dash.$eval('.modal.search', (m) => m.innerText).catch(() => 'no modal'));
+    log('DEBUG tabs:', ctx.pages().map((p) => p.url()).join(' , '));
+    log('DEBUG uploads:', JSON.stringify(lensUploads));
+    log('DEBUG exec:', await dash.evaluate(async () => {
+      const tabs = await chrome.tabs.query({});
+      const t = tabs.find((x) => (x.url ?? '').includes('lens.google.com'));
+      if (!t) return 'no lens tab visible to extension: ' + tabs.map((x) => x.url).join(',');
+      try {
+        const r = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: () => document.body.innerText.slice(0, 80) });
+        return 'ok: ' + JSON.stringify(r[0]?.result);
+      } catch (e) { return 'error: ' + e.message; }
+    }));
+    await dash.screenshot({ path: join(shots, 'web-search-debug.png') });
+    throw e;
+  }
+  const cands = await dash.$$eval('.modal.search .btn.candidate', (b) => b.map((x) => x.textContent.trim()));
+  assert(lensUploads.length === 1 && lensUploads[0] > 1000, `picture uploaded to Google Lens like a manual upload (${lensUploads[0]} bytes)`);
+  assert(cands[0] === 'مطارة ماء رياضية 750 مل' && !cands.includes('تسجيل الدخول') && !cands.includes('المطابقات المرئية') && !cands.includes('نون'), `Arabic name candidates read from the results: ${cands.join(' | ')}`);
+  await dash.screenshot({ path: join(shots, 'web-search.png') });
+  await dash.click('.modal.search .btn.candidate >> nth=0');
+  await dash.waitForSelector('.modal.search', { state: 'detached' });
+  const savedName = await waitUntil(async () => {
+    const r = await dash.evaluate(async () => {
+      const db = await new Promise((res) => {
+        const q = indexedDB.open('whatsapp-inventory-saver');
+        q.onsuccess = () => res(q.result);
+      });
+      const rows = await new Promise((res) => {
+        const q = db.transaction('invRows').objectStore('invRows').getAll();
+        q.onsuccess = () => res(q.result);
+      });
+      return rows.find((x) => x.sku === '179');
+    });
+    return r?.name ? r : null;
+  }, 15_000, 'name saved');
+  assert(savedName.name === 'مطارة ماء رياضية 750 مل' && savedName.nameSource === 'web', `chosen name saved in اسم الصنف (${savedName.name}, source ${savedName.nameSource})`);
   await dash.click('text=تنبيهات الجرد');
   await dash.waitForTimeout(500);
   await dash.screenshot({ path: join(shots, 'inventory-alerts-ar.png'), fullPage: true });
@@ -329,6 +409,7 @@ print(';'.join(f"{ws.cell(r,3).value}={ws.cell(r,6).value}" for r in range(4, ws
   console.error(e);
 } finally {
   rmSync(profile, { recursive: true, force: true });
+  rmSync(dist, { recursive: true, force: true });
 }
 writeFileSync(join(shots, 'e2e-result.txt'), failed ? 'FAILED\n' : 'PASSED\n');
 log(failed ? 'E2E FAILED' : 'E2E PASSED');

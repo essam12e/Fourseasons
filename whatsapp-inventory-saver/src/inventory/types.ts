@@ -12,7 +12,7 @@ export interface SheetLayout {
   sheetName: string;
 }
 
-export type NameSource = 'excel' | 'sku' | 'family' | 'image' | 'manual';
+export type NameSource = 'excel' | 'sku' | 'family' | 'image' | 'web' | 'manual';
 
 /** One WhatsApp message counted into a row (permanent, prevents double counting). */
 export interface InvSource {

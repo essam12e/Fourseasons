@@ -21,6 +21,7 @@ export default defineConfig({
         popup: resolve(__dirname, 'src/popup/index.html'),
         dashboard: resolve(__dirname, 'src/dashboard/index.html'),
         offscreen: resolve(__dirname, 'src/background/offscreen.html'),
+        search: resolve(__dirname, 'src/search/index.html'),
         'service-worker': resolve(__dirname, 'src/background/service-worker.ts'),
       },
       output: {

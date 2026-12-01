@@ -4,7 +4,8 @@ import type { InvAlert, InvRow } from '../inventory/types';
 import type { UiCommand } from '../background/messages';
 import { isArabicName } from '../inventory/arabic';
 import { KV_INV_DOWNLOAD, KV_INV_IMPORT } from '../storage/database/keys';
-import { getRepo } from '../hooks/useFolder';
+import { getRepo, useFolder } from '../hooks/useFolder';
+import { ImageViewer, WebSearchDialog, loadFullImage, requestGooglePermission } from './ProductImage';
 import { Badge, Icon, formatTime } from '../components/ui';
 
 type T = (key: string, params?: Record<string, string | number>) => string;
@@ -33,7 +34,34 @@ export function useInventoryData(version: number | undefined) {
 }
 
 const thumbCache = new Map<string, string>();
-function Thumb({ imageKey }: { imageKey?: string }) {
+/**
+ * Image viewer + internet name search shared by the table and the alerts.
+ * `openSearch` must be called directly from a click (Chrome permission prompt).
+ */
+function useProductTools(t: T, run: Run, act: Act) {
+  const folder = useFolder();
+  const [viewer, setViewer] = useState<InvRow | null>(null);
+  const [search, setSearch] = useState<{ row: InvRow; image: Blob } | null>(null);
+  const startSearch = (row: InvRow, image?: Blob) => {
+    const granted = requestGooglePermission(); // inside the click – keeps the user gesture
+    void act(async () => {
+      if (!(await granted)) throw new Error('web_permission_denied');
+      const img = image ?? (await loadFullImage(row, folder.handle));
+      if (!img) throw new Error('no_image');
+      setViewer(null);
+      setSearch({ row, image: img });
+    });
+  };
+  const elements = (
+    <>
+      {viewer && <ImageViewer row={viewer} dir={folder.handle} t={t} onClose={() => setViewer(null)} onWebSearch={(row, img) => startSearch(row, img)} />}
+      {search && <WebSearchDialog row={search.row} image={search.image} t={t} run={run} onClose={() => setSearch(null)} />}
+    </>
+  );
+  return { openViewer: setViewer, openSearch: startSearch, elements };
+}
+
+function Thumb({ imageKey, onClick, title }: { imageKey?: string; onClick?: () => void; title?: string }) {
   const [url, setUrl] = useState<string | null>(imageKey ? thumbCache.get(imageKey) ?? null : null);
   useEffect(() => {
     if (!imageKey || thumbCache.has(imageKey)) return;
@@ -51,7 +79,13 @@ function Thumb({ imageKey }: { imageKey?: string }) {
     };
   }, [imageKey]);
   if (!imageKey) return <div className="thumb empty" />;
-  return url ? <img className="thumb" src={url} alt="" loading="lazy" /> : <div className="thumb empty" />;
+  return url ? (
+    <button type="button" className="thumb-btn" onClick={onClick} title={title} disabled={!onClick}>
+      <img className="thumb" src={url} alt="" loading="lazy" />
+    </button>
+  ) : (
+    <div className="thumb empty" />
+  );
 }
 
 /** Text/number cell that saves on blur or Enter, only when the value changed. */
@@ -98,6 +132,7 @@ function EditCell({
 export function InventoryPanel({ state, t, run, act, lang }: { state: EngineState; t: T; run: Run; act: Act; lang: 'ar' | 'en' }) {
   const inv = state.inventory;
   const { rows } = useInventoryData(inv?.version);
+  const tools = useProductTools(t, run, act);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'noName' | 'messages' | 'suggested'>('all');
   const [page, setPage] = useState(0);
@@ -309,13 +344,21 @@ export function InventoryPanel({ state, t, run, act, lang }: { state: EngineStat
                 <tr key={r.id} className={`${!r.name ? 'needs-name' : ''} src-${r.sources.length ? 'whatsapp' : r.origin}`}>
                   <td className="ltr muted">{r.excelRow}</td>
                   <td>
-                    <Thumb imageKey={r.imageKey} />
+                    <Thumb imageKey={r.imageKey} onClick={() => tools.openViewer(r)} title={t('viewer.open')} />
                   </td>
                   <td>
                     <EditCell t={t} value={r.sku} onSave={(v) => update(r.id!, { sku: v })} />
                   </td>
                   <td>
-                    <EditCell t={t} wide arabic value={r.name} onSave={(v) => update(r.id!, { name: v })} />
+                    <div className="name-cell">
+                      <EditCell t={t} wide arabic value={r.name} onSave={(v) => update(r.id!, { name: v })} />
+                      {r.imageKey && (
+                        <button type="button" className="icon-btn" title={t('web.search')} onClick={() => tools.openSearch(r)}>
+                          🌐
+                        </button>
+                      )}
+                    </div>
+                    {r.nameSource === 'web' && <span className="tag">{t('inv.nameSource.web')}</span>}
                     {r.nameSource === 'image' && <span className="tag">{t('inv.nameSource.image', { score: Math.round((r.nameScore ?? 0) * 100) })}</span>}
                     {r.nameSource === 'family' && <span className="tag">{t('inv.nameSource.family')}</span>}
                     {r.nameSource === 'sku' && r.origin === 'message' && <span className="tag">{t('inv.nameSource.sku')}</span>}
@@ -364,11 +407,12 @@ export function InventoryPanel({ state, t, run, act, lang }: { state: EngineStat
           </button>
         </div>
       )}
+      {tools.elements}
     </div>
   );
 }
 
-function AlertItem({ a, rows, t, run, act }: { a: InvAlert; rows: InvRow[]; t: T; run: Run; act: Act }) {
+function AlertItem({ a, rows, t, run, act, tools }: { a: InvAlert; rows: InvRow[]; t: T; run: Run; act: Act; tools: ReturnType<typeof useProductTools> }) {
   const [name, setName] = useState('');
   const [qty, setQty] = useState('');
   const resolve = (action: string) => act(() => run({ type: 'invResolveAlert', id: a.id!, action }));
@@ -392,6 +436,11 @@ function AlertItem({ a, rows, t, run, act }: { a: InvAlert; rows: InvRow[]; t: T
               {noteAsName && (
                 <button className="btn small" onClick={() => act(() => run({ type: 'invUpdateRow', id: row.id!, patch: { name: noteAsName } }))}>
                   {t('alert.act.useCaption', { text: noteAsName })}
+                </button>
+              )}
+              {row.imageKey && (
+                <button className="btn small" onClick={() => tools.openSearch(row)}>
+                  🌐 {t('web.search')}
                 </button>
               )}
               {name && !validName && <span className="hint" style={{ color: 'var(--danger)' }}>{t('inv.arabicOnly')}</span>}
@@ -469,19 +518,21 @@ function AlertItem({ a, rows, t, run, act }: { a: InvAlert; rows: InvRow[]; t: T
           </button>
         </div>
       </div>
-      {row && <Thumb imageKey={row.imageKey} />}
+      {row && <Thumb imageKey={row.imageKey} onClick={() => tools.openViewer(row)} title={t('viewer.open')} />}
     </div>
   );
 }
 
 export function InventoryAlertsPanel({ state, t, run, act }: { state: EngineState; t: T; run: Run; act: Act }) {
   const { rows, alerts } = useInventoryData(state.inventory?.version);
+  const tools = useProductTools(t, run, act);
   if (!alerts.length) return <div className="empty">{t('alerts.empty')}</div>;
   return (
     <div className="list">
       {alerts.map((a) => (
-        <AlertItem key={a.id} a={a} rows={rows} t={t} run={run} act={act} />
+        <AlertItem key={a.id} a={a} rows={rows} t={t} run={run} act={act} tools={tools} />
       ))}
+      {tools.elements}
     </div>
   );
 }
