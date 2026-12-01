@@ -4,7 +4,7 @@ import type { InvRow } from '../inventory/types';
 import type { UiCommand } from '../background/messages';
 import type { DirectoryHandleLike } from '../storage/filesystem/folder';
 import { tryGetFile } from '../storage/filesystem/folder';
-import { KV_INV_BASE } from '../storage/database/keys';
+import { KV_INV_BASE, KV_INV_ORIGINAL } from '../storage/database/keys';
 import { isArabicName } from '../inventory/arabic';
 import { getRepo } from '../hooks/useFolder';
 import { GOOGLE_ORIGINS, searchProductOnWeb, showResultsTab, type WebSearchResult } from './web-search';
@@ -19,40 +19,52 @@ type Run = <R = unknown>(c: UiCommand) => Promise<R>;
  *  3. the stored thumbnail.
  */
 export async function loadFullImage(row: InvRow, dir: DirectoryHandleLike | null): Promise<Blob | null> {
+  // Always the SAME picture as the row's thumbnail (imageKey), in full quality.
   const repo = await getRepo();
+  const thumb = async () => {
+    const img = row.imageKey ? await repo.db.get('invImages', row.imageKey) : undefined;
+    return img ? new Blob([img.bytes], { type: img.mime }) : null;
+  };
+  // 1) picture added in the tool
   if (row.fullImageKey) {
     const full = await repo.db.get('invImages', row.fullImageKey);
     if (full) return new Blob([full.bytes], { type: full.mime });
   }
-  if (dir) {
-    for (const src of row.sources) {
-      const task = await repo.getTask(src.msgId);
-      if (!task?.filename) continue;
-      try {
-        const fh = await tryGetFile(dir, task.filename);
-        if (fh) return await fh.getFile();
-      } catch {
-        /* folder permission missing – fall through */
-      }
-    }
-  }
-  if (row.imageKey?.startsWith('x:')) {
-    const mediaPath = row.imageKey.split(':').slice(2).join(':');
-    const base = await repo.getKv<ArrayBuffer>(KV_INV_BASE);
-    if (base && mediaPath) {
-      const zip = await JSZip.loadAsync(base);
-      const f = zip.file(mediaPath);
+  const key = row.imageKey ?? '';
+  // 2) picture embedded in the user's Excel file
+  if (key.startsWith('x:')) {
+    const mediaPath = key.split(':').slice(2).join(':');
+    const original = (await repo.getKv<ArrayBuffer>(KV_INV_ORIGINAL)) ?? (await repo.getKv<ArrayBuffer>(KV_INV_BASE));
+    if (original && mediaPath) {
+      const f = (await JSZip.loadAsync(original)).file(mediaPath);
       if (f) {
         const ext = mediaPath.split('.').pop()?.toLowerCase();
         return new Blob([await f.async('arraybuffer')], { type: ext === 'png' ? 'image/png' : 'image/jpeg' });
       }
     }
+    return thumb();
   }
-  if (row.imageKey) {
-    const img = await repo.db.get('invImages', row.imageKey);
-    if (img) return new Blob([img.bytes], { type: img.mime });
+  // 3) picture of the WhatsApp message the row was created from
+  if (key.startsWith('m:')) {
+    const msgId = key.slice(2);
+    const conflict = await repo.getConflict(msgId);
+    if (conflict) return new Blob([conflict.bytes], { type: conflict.newMime });
+    const task = await repo.getTask(msgId);
+    if (dir && task?.filename) {
+      try {
+        const fh = await tryGetFile(dir, task.filename);
+        if (fh) {
+          const file = await fh.getFile();
+          // Only if the file still holds that message's picture (same hash).
+          const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer())), (b) => b.toString(16).padStart(2, '0')).join('');
+          if (!task.hash || task.hash === hash) return file;
+        }
+      } catch {
+        /* folder permission missing – fall back to the thumbnail */
+      }
+    }
   }
-  return null;
+  return thumb();
 }
 
 function useBlobUrl(blob: Blob | null): string | null {

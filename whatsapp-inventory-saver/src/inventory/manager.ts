@@ -83,6 +83,8 @@ export class InventoryManager {
   private exportTimer: ReturnType<typeof setTimeout> | null = null;
   private exporting: Promise<void> | null = null;
   private exportError: string | undefined;
+  /** Changes not yet written to the Excel file. */
+  private dirty = false;
   private version = 0;
   private catalogBuild: Promise<void> | null = null;
   private readonly now: () => number;
@@ -102,8 +104,11 @@ export class InventoryManager {
     this.alerts = new Map((await db.getAll('invAlerts')).map((a) => [a.id!, a]));
     this.catalog = new Map((await db.getAll('catalog')).map((c) => [c.key, c]));
     await this.migrateOriginal();
+    await this.remapImportedPictures();
     await this.relayout();
     void this.buildCatalog();
+    // Make sure the Excel file reflects the table after an update/restart.
+    if (this.meta.configured) this.scheduleExport(3000);
   }
 
   /**
@@ -181,6 +186,7 @@ export class InventoryManager {
       lastExportAt: this.meta.lastExportAt,
       exportError: this.exportError,
       exporting: !!this.exporting,
+      unsaved: this.meta.configured && this.dirty,
       catalogSize: [...this.catalog.values()].filter((c) => c.name).length,
       imageSearch: this.imageSearch,
       audit: { ...this.audit },
@@ -254,6 +260,39 @@ export class InventoryManager {
     while (sep.has(r));
     return r;
   }
+  /**
+   * v1.3.2: pictures of the imported file were assigned to rows by a rounding
+   * rule that put a few pictures in the next row. Re-assign them from the
+   * original file using the real picture position, and rebuild the image-search
+   * catalogue for them.
+   */
+  private async remapImportedPictures(): Promise<void> {
+    if (!this.meta.configured || (this.meta.imageMapVersion ?? 1) >= 2) return;
+    const original = await this.originalBytes();
+    if (!original) return;
+    const book = await XlsxBook.load(original);
+    const imageCol = this.meta.layout?.cols.image;
+    const pics = (await book.images()).filter((i) => imageCol === undefined || i.col === imageCol);
+    const byRow = new Map<number, (typeof pics)[number]>();
+    for (const p of pics) if (!byRow.has(p.row)) byRow.set(p.row, p);
+    for (const row of this.rows.values()) {
+      if (row.origin !== 'imported' || row.customImage) continue;
+      const pic = byRow.get(row.excelRow);
+      const key = pic ? `x:${pic.row}:${pic.mediaPath}` : undefined;
+      if (row.imageKey === key) continue;
+      if (row.imageKey?.startsWith('x:')) {
+        this.catalog.delete(row.imageKey);
+        await this.deps.repo.db.delete('catalog', row.imageKey);
+      }
+      row.imageKey = pic ? await this.storeThumbnail(key!, await book.mediaBytes(pic.mediaPath)) : undefined;
+      row.excelHasImage = !!pic;
+      await this.putRow(row);
+    }
+    this.meta.imageMapVersion = 2;
+    await this.saveMeta();
+    this.catalogBuild = null;
+  }
+
   private async storeThumbnail(key: string, bytes: Uint8Array | null): Promise<string | undefined> {
     if (!bytes) return undefined;
     const thumb = await this.deps.thumbnail(bytes).catch(() => null);
@@ -650,6 +689,18 @@ export class InventoryManager {
     return { savedFile, suggestedName };
   }
 
+  /** Resolve the "file edited outside the tool" situation from the banner. */
+  async resolveExternal(action: 'reimport' | 'overwrite'): Promise<void> {
+    const alert = [...this.alerts.values()].find((a) => a.status === 'open' && a.type === 'external-change');
+    if (alert) await this.resolveAlert(alert.id!, action);
+    else if (action === 'overwrite') {
+      this.meta.lastHash = '__force__';
+      await this.saveMeta();
+    }
+    this.exportError = undefined;
+    await this.exportNow();
+  }
+
   /** Apply the user's decision on an alert. */
   async resolveAlert(id: number, action: string): Promise<void> {
     const a = this.alerts.get(id);
@@ -730,7 +781,7 @@ export class InventoryManager {
   }
 
   // ================================================================== import / export
-  async importWorkbook(bytes: Uint8Array, fileName: string): Promise<{ rows: number; images: number; duplicates: number }> {
+  async importWorkbook(bytes: Uint8Array, fileName: string, opts: { base?: Uint8Array } = {}): Promise<{ rows: number; images: number; duplicates: number }> {
     let book: XlsxBook;
     let layout: SheetLayout;
     try {
@@ -768,15 +819,41 @@ export class InventoryManager {
         updatedAt: this.now(),
       });
     }
-    // Re-attach message counts from the previous ledger (same Excel row + SKU).
+    // Merge with the previous table so nothing done in the tool is lost:
+    //  - same Excel row + SKU → field-by-field 3-way merge against the last file the
+    //    tool wrote (`base`): a value the user changed in Excel wins, otherwise the
+    //    tool's (newer) value is kept; without a base, empty cells are filled from the tool;
+    //  - message counts, pictures added in the tool and name sources are carried over;
+    //  - rows added in the tool (WhatsApp / by hand) that are not in the file are kept.
+    const baseBook = opts.base ? await XlsxBook.load(opts.base).catch(() => null) : null;
+    const fields = ['barcode', 'name', 'unit', 'qty', 'notes'] as const;
+    const norm = (v: unknown) => (v === null || v === undefined ? '' : String(v).trim());
     const leftovers: InvRow[] = [];
     for (const o of old) {
-      if (!o.sources.length && o.origin !== 'message') continue;
-      const match = imported.find((n) => n.excelRow === o.excelRow && n.skuKey === o.skuKey);
-      if (match) {
-        match.sources = o.sources;
+      const match = imported.find((n) => n.excelRow === o.excelRow && n.skuKey === o.skuKey && (o.skuKey !== '' || norm(n.name) === norm(o.name)));
+      if (!match) {
+        if (o.origin !== 'imported') leftovers.push(o);
+        continue;
+      }
+      for (const f of fields) {
+        const col = cols[f];
+        const fileVal = match[f];
+        const toolVal = o[f];
+        let useTool: boolean;
+        if (baseBook && col) useTool = norm(baseBook.getCell(o.excelRow, col)) === norm(fileVal);
+        else useTool = norm(fileVal) === '' && norm(toolVal) !== '';
+        if (useTool) (match as unknown as Record<string, unknown>)[f] = toolVal;
+      }
+      if (norm(match.name) === norm(o.name)) {
+        match.nameSource = o.nameSource;
+        match.nameScore = o.nameScore;
+      }
+      match.sources = o.sources;
+      if (o.customImage || o.origin !== 'imported') {
         match.imageKey = o.imageKey;
-      } else if (o.origin === 'message') leftovers.push(o);
+        match.fullImageKey = o.fullImageKey;
+        match.customImage = o.customImage;
+      }
     }
 
     // Replace the ledger (remember old→new row ids so open alerts keep pointing at their rows).
@@ -859,6 +936,7 @@ export class InventoryManager {
       lastHash: await sha256Hex(bytes),
       pendingClears: [],
       lastImportedRow: Math.max(layout.dataStart - 1, ...imported.map((r) => r.excelRow)),
+      imageMapVersion: 2,
       importedAt: this.now(),
       lastExportAt: this.meta.lastExportAt,
     };
@@ -886,11 +964,14 @@ export class InventoryManager {
     const fh = await tryGetFile(dir, this.meta.fileName);
     if (!fh) throw new InventoryError('file_missing');
     const bytes = new Uint8Array(await (await fh.getFile()).arrayBuffer());
-    await this.importWorkbook(bytes, this.meta.fileName);
+    // Base = the last file the tool wrote → lets the merge tell the user's Excel edits from stale values.
+    const base = await this.deps.repo.getKv<ArrayBuffer>(KV_INV_BASE);
+    await this.importWorkbook(bytes, this.meta.fileName, { base: base ? new Uint8Array(base) : undefined });
   }
 
   scheduleExport(delay = this.deps.exportDelayMs ?? 2500): void {
     if (!this.meta.configured) return;
+    this.dirty = true;
     if (this.exportTimer) clearTimeout(this.exportTimer);
     this.exportTimer = setTimeout(() => {
       this.exportTimer = null;
@@ -1008,15 +1089,16 @@ export class InventoryManager {
       await this.deps.repo.db.put('kv', out.slice().buffer, KV_INV_BASE);
       this.meta.lastHash = hash;
       this.meta.lastExportAt = this.now();
+      this.dirty = false;
       await this.saveMeta();
       this.exportError = undefined;
       for (const a of this.alerts.values()) if (a.status === 'open' && a.type === 'export-failed') await this.closeAlert(a, 'exported');
     } catch (e) {
-      const msg = e instanceof FolderError ? e.code : errorMessage(e);
+      // On Windows a workbook that is open in Excel is locked: it cannot be replaced until Excel closes it.
+      const msg = e instanceof FolderError && (e.code === 'write-failed' || e.code === 'verify-failed') ? 'locked' : e instanceof FolderError ? e.code : errorMessage(e);
       this.exportError = msg;
       await this.raise('export-failed', { params: { file: this.meta.fileName, error: msg } });
-      // The file may be open in Excel (locked): try again later.
-      this.scheduleExport(30_000);
+      this.scheduleExport(15_000);
     }
   }
 

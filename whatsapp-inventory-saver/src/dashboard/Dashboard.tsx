@@ -7,7 +7,7 @@ import { Badge, Icon, LogList, Logo, StatsGrid, folderTone, formatTime, monitori
 import { listImageFiles, tryGetFile, type DirectoryHandleLike, type FolderEntry } from '../storage/filesystem/folder';
 import { extractSku } from '../engines/sku-parser';
 import { extractQuantity } from '../inventory/caption';
-import { InventoryAlertsPanel, InventoryPanel } from './Inventory';
+import { ExcelStatusBanner, InventoryAlertsPanel, InventoryPanel } from './Inventory';
 import { BackupBanner, BackupSection } from './Backup';
 
 type Tab = 'activity' | 'inventory' | 'invAlerts' | 'review' | 'conflicts' | 'failed' | 'folder' | 'settings';
@@ -78,6 +78,7 @@ export function Dashboard() {
       </header>
 
       <BackupBanner state={state} t={t} run={run} act={act} />
+      <ExcelStatusBanner state={state} t={t} run={run} act={act} />
       {fs.status === 'permission-required' && (
         <div className="banner warning">
           <span className="grow">{t('banner.folderPermission')}</span>

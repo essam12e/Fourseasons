@@ -23,6 +23,8 @@ export class MemoryDirectory implements DirectoryHandleLike {
   writes = 0;
   /** When set, the next write() throws (simulates a crash/IO error mid-write). */
   failNextWrite: Error | null = null;
+  /** Files that cannot be written (e.g. open and locked in Excel). */
+  readonly lockedFiles = new Map<string, Error>();
 
   constructor(readonly name = 'Inventory') {}
 
@@ -61,6 +63,8 @@ export class MemoryDirectory implements DirectoryHandleLike {
         return {
           async write(data: BufferSource | Blob) {
             dir.assertAccess();
+            const lock = dir.lockedFiles.get(name);
+            if (lock) throw lock;
             if (dir.failNextWrite) {
               const e = dir.failNextWrite;
               dir.failNextWrite = null;

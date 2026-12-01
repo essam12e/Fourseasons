@@ -329,6 +329,7 @@ export class XlsxBook {
     if (next !== undefined) sheetData.insertBefore(el, this.rowIndex.get(next)!);
     else sheetData.appendChild(el);
     this.rowIndex.set(row, el);
+    this.rowTops = null;
     return el;
   }
 
@@ -390,6 +391,40 @@ export class XlsxBook {
       if (pa && pb && pb.col - pa.col + 1 >= minCols) for (let r = pa.row; r <= pb.row; r++) out.add(r);
     }
     return out;
+  }
+
+  private rowTops: number[] | null = null;
+  /** Height of a (0-based) row in EMU, honouring custom heights, hidden rows and the sheet default. */
+  private rowHeightEmu(row0: number): number {
+    const el = this.rowIndex.get(row0 + 1);
+    if (el?.getAttribute('hidden') === '1') return 0;
+    const ht = Number(el?.getAttribute('ht'));
+    if (ht > 0) return Math.round(ht * 12700);
+    const fmt = child(this.sheetDoc().documentElement!, NS.main, 'sheetFormatPr');
+    const dflt = Number(fmt?.getAttribute('defaultRowHeight')) || 15;
+    return Math.round(dflt * 12700);
+  }
+  /** Top of a (0-based) row in EMU from the top of the sheet. */
+  private rowTopEmu(row0: number): number {
+    if (!this.rowTops || this.rowTops.length <= row0 + 1) {
+      const n = Math.max(row0 + 2, this.maxRow + 50);
+      const tops = [0];
+      for (let r = 0; r < n; r++) tops.push(tops[r]! + this.rowHeightEmu(r));
+      this.rowTops = tops;
+    }
+    return this.rowTops[row0]!;
+  }
+  /** 0-based row containing a vertical position (EMU). */
+  private rowAtEmu(y: number): number {
+    this.rowTopEmu(0);
+    let lo = 0;
+    let hi = this.rowTops!.length - 2;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (this.rowTops![mid]! <= y) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
   }
 
   /** Column width in pixels (approximation of Excel's rendering). */
@@ -458,13 +493,21 @@ export class XlsxBook {
       const to = child(anchor, NS.xdr, 'to');
       const fromRow = Number(textOf(from && child(from, NS.xdr, 'row')));
       const fromCol = Number(textOf(from && child(from, NS.xdr, 'col')));
-      let rowZero = fromRow;
+      // The row a picture belongs to = the row that contains its vertical centre,
+      // computed from the real row heights (a picture that starts in one row and
+      // only slightly overlaps the next one belongs to the first row).
+      const fromOff = Number(textOf(from && child(from, NS.xdr, 'rowOff'))) || 0;
+      const top = this.rowTopEmu(fromRow) + fromOff;
+      let bottom = top;
       if (to) {
         const toRow = Number(textOf(child(to, NS.xdr, 'row')));
-        const toOff = Number(textOf(child(to, NS.xdr, 'rowOff')));
-        const endRow = toOff > 0 ? toRow : Math.max(fromRow, toRow - 1);
-        rowZero = Math.floor((fromRow + endRow) / 2 + 0.5);
+        const toOff = Number(textOf(child(to, NS.xdr, 'rowOff'))) || 0;
+        bottom = this.rowTopEmu(toRow) + toOff;
+      } else {
+        const ext = child(anchor, NS.xdr, 'ext');
+        bottom = top + (Number(ext?.getAttribute('cy')) || 0);
       }
+      const rowZero = this.rowAtEmu((top + Math.max(top, bottom)) / 2);
       const descr = descendants(pic, NS.xdr, 'cNvPr')[0]?.getAttribute('descr');
       out.push({ row: rowZero + 1, col: fromCol + 1, mediaPath: media, anchor, ownedByTool: descr === 'wis' });
     }

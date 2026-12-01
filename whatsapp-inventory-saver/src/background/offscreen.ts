@@ -159,6 +159,8 @@ async function handleCommand(engine: Engine, repo: Repository, c: UiCommand): Pr
       return engine.inventory.resolveAlert(c.id, c.action);
     case 'invExport':
       return engine.inventory.exportNow();
+    case 'invResolveExternal':
+      return engine.inventory.resolveExternal(c.action);
     case 'invSetImage': {
       const bytes = await repo.getKv<ArrayBuffer>(KV_INV_UPLOAD_IMAGE);
       if (!bytes) throw new Error('no_image');

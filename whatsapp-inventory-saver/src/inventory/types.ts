@@ -112,6 +112,8 @@ export interface InventoryMeta {
   pendingClears: number[];
   /** Last row used by the imported file; rows added by the tool start after it. */
   lastImportedRow?: number;
+  /** 2 = pictures of imported rows mapped by geometry (v1.3.2). */
+  imageMapVersion?: number;
   importedAt?: number;
 }
 
@@ -136,6 +138,8 @@ export interface InventoryState {
   lastExportAt?: number;
   exportError?: string;
   exporting: boolean;
+  /** There are changes in the table not yet written to the Excel file. */
+  unsaved: boolean;
   catalogSize: number;
   imageSearch: 'off' | 'loading' | 'ready' | 'error';
   audit: AuditState;

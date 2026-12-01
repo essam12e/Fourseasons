@@ -247,7 +247,9 @@ export function InventoryPanel({ state, t, run, act, lang }: { state: EngineStat
               {inv.rows} {inv.needName > 0 && <Badge tone="warning">{`${t('inv.needName')}: ${inv.needName}`}</Badge>}
             </dd>
             <dt>{t('inv.lastSaved')}</dt>
-            <dd>{inv.exporting ? t('inv.saving') : inv.lastExportAt ? formatTime(inv.lastExportAt) : '—'}</dd>
+            <dd>
+              <ExcelSyncChip state={state} t={t} />
+            </dd>
             <dt>{t('inv.imageSearch')}</dt>
             <dd>
               <Badge tone={inv.imageSearch === 'ready' ? 'success' : inv.imageSearch === 'error' ? 'danger' : 'info'}>
@@ -597,4 +599,38 @@ export function InventoryAlertsPanel({ state, t, run, act }: { state: EngineStat
       {tools.elements}
     </div>
   );
+}
+
+/** Always-visible status of the Excel file in the folder (top of the dashboard). */
+export function ExcelStatusBanner({ state, t, run, act }: { state: EngineState; t: T; run: Run; act: Act }) {
+  const inv = state.inventory;
+  if (!inv?.configured) return null;
+  const err = inv.exportError;
+  if (err === 'external') {
+    return (
+      <div className="banner danger">
+        <span className="grow">{t('excel.external', { file: inv.fileName })}</span>
+        <button className="btn primary" onClick={() => act(() => run({ type: 'invResolveExternal', action: 'reimport' }))}>
+          {t('alert.act.reimport')}
+        </button>
+        <button className="btn" onClick={() => confirm(t('excel.confirmOverwrite')) && void act(() => run({ type: 'invResolveExternal', action: 'overwrite' }))}>
+          {t('alert.act.overwrite')}
+        </button>
+      </div>
+    );
+  }
+  if (err === 'locked') return <div className="banner danger">{t('excel.locked', { file: inv.fileName })}</div>;
+  if (err === 'folder') return <div className="banner warning">{t('inv.exportError.folder')}</div>;
+  if (err) return <div className="banner danger">{t('inv.exportError.other', { error: err })}</div>;
+  return null;
+}
+
+/** Small "Excel file is up to date" indicator. */
+export function ExcelSyncChip({ state, t }: { state: EngineState; t: T }) {
+  const inv = state.inventory;
+  if (!inv?.configured) return null;
+  if (inv.exporting) return <Badge tone="info">{t('excel.saving')}</Badge>;
+  if (inv.exportError) return <Badge tone="danger">{t('excel.notUpdated')}</Badge>;
+  if (inv.unsaved) return <Badge tone="info">{t('excel.pending')}</Badge>;
+  return <Badge tone="success">{t('excel.upToDate', { time: inv.lastExportAt ? formatTime(inv.lastExportAt) : '—' })}</Badge>;
 }

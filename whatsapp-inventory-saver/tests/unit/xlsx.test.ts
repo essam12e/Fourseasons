@@ -119,3 +119,19 @@ describe('XlsxBook – minimal-change editing', () => {
     expect(re.getCell(143, 4)).toBe('اختبار');
   });
 });
+
+describe('picture → row assignment uses the real picture position', () => {
+  it('a picture that starts in a row and slightly overlaps the next one belongs to the first row', async () => {
+    const zip = await JSZip.loadAsync(readFileSync(FIXTURE));
+    const path = 'xl/drawings/drawing1.xml';
+    let xml = await zip.file(path)!.async('string');
+    // Replace the first one-cell anchor (row index 3 = Excel row 4) by a two-cell anchor
+    // from row 3 to 100000 EMU into row 4 – exactly the layout that used to shift pictures.
+    xml = xml.replace(/<oneCellAnchor>([\s\S]*?)<ext cx="\d+" cy="\d+"\/>/, (_m, from) => `<twoCellAnchor editAs="oneCell">${from}<to><col>7</col><colOff>500000</colOff><row>4</row><rowOff>100000</rowOff></to>`);
+    xml = xml.replace('</oneCellAnchor>', '</twoCellAnchor>');
+    zip.file(path, xml);
+    const b = await XlsxBook.load(await zip.generateAsync({ type: 'uint8array' }));
+    const rows = (await b.images()).map((i) => i.row).sort((x, y) => x - y);
+    expect(rows).toEqual([4, 5, 6, 7, 8, 9]); // no row gets two pictures
+  });
+});

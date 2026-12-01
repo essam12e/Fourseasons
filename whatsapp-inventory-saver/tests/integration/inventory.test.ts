@@ -571,3 +571,72 @@ describe('adding / changing a picture from inside the tool', () => {
     await expect(h.engine.inventory.setRowImage(row.id!, new TextEncoder().encode('<html>'))).rejects.toThrow('not_an_image');
   });
 });
+
+describe('nothing done in the tool is lost (v1.3.2)', () => {
+  it('re-importing a file edited in Excel keeps both the Excel edits and the newer tool edits', async () => {
+    const { wa, h, bridge, dir } = await setup();
+    await bridge.deliver(wa.addMessage(CHAT, { caption: 'رقم الصنف 7184-1 العدد 650', image: jpeg(160) }));
+    await settle(h);
+    await h.engine.inventory.exportNow();
+    // The user edits the file in Excel (note on row 4, qty of row 5) …
+    const edited = await XlsxBook.load(dir.files.get(FILE)!);
+    edited.setCell(4, 7, 'ملاحظة من Excel');
+    edited.setCell(5, 6, 12);
+    dir.files.set(FILE, await edited.save());
+    // … while in the tool a name is typed and a row is added by hand (cannot reach the file: it was edited outside).
+    const msgRow = rowsBySku(h, '7184-1')[0]!;
+    await h.engine.inventory.updateRow(msgRow.id!, { name: 'ميداليات سادة ذهبي' });
+    const manual = await h.engine.inventory.addRow({ sku: 'Y035', name: 'مثلث بلياردو', qty: 8 });
+    await h.engine.inventory.exportNow();
+    expect(h.engine.getState().inventory!.exportError).toBe('external');
+    await h.engine.inventory.resolveExternal('reimport');
+    const rows = h.engine.inventory.listRows();
+    expect(rows.find((r) => r.excelRow === 4)!.notes).toBe('ملاحظة من Excel'); // Excel edit kept
+    expect(rows.find((r) => r.excelRow === 5)!.qty).toBe(12); // Excel edit kept
+    expect(rows.find((r) => r.sku === '7184-1')).toMatchObject({ name: 'ميداليات سادة ذهبي', qty: 650 }); // tool edit kept
+    expect(rows.find((r) => r.sku === 'Y035')).toMatchObject({ name: 'مثلث بلياردو', qty: 8 }); // hand-added row kept
+    void manual;
+    // And the file in the folder now contains all of it.
+    const book = await XlsxBook.load(dir.files.get(FILE)!);
+    const msg = rows.find((r) => r.sku === '7184-1')!;
+    expect(book.getText(msg.excelRow, 4)).toBe('ميداليات سادة ذهبي');
+    expect(book.getText(4, 7)).toBe('ملاحظة من Excel');
+    expect(h.engine.getState().inventory!.exportError).toBeUndefined();
+  });
+
+  it('when the file is open in Excel (locked) the tool says so and writes it as soon as it is closed', async () => {
+    const { wa, h, bridge, dir } = await setup();
+    await h.engine.inventory.exportNow();
+    dir.lockedFiles.set(FILE, new Error('The file is in use by another process')); // opened in Excel
+    await bridge.deliver(wa.addMessage(CHAT, { caption: 'رقم الصنف 7077-1 العدد 1', image: jpeg(161) }));
+    await settle(h);
+    await waitFor(() => h.engine.getState().inventory!.exportError === 'locked', 5000, 'locked state');
+    expect(h.engine.getState().inventory).toMatchObject({ exportError: 'locked', unsaved: true });
+    dir.lockedFiles.delete(FILE); // Excel closed
+    await h.engine.inventory.exportNow();
+    expect(h.engine.getState().inventory).toMatchObject({ exportError: undefined, unsaved: false });
+    const book = await XlsxBook.load(dir.files.get(FILE)!);
+    expect(book.getText(rowsBySku(h, '7077-1')[0]!.excelRow, 3)).toBe('7077-1');
+  });
+
+  it('upgrading re-assigns the pictures of imported rows by their real position', async () => {
+    const { h, db, dir, bridge } = await setup();
+    await h.engine.inventory.exportNow();
+    await h.engine.inventory.dispose();
+    // Simulate data from the old version: wrong picture keys and no map version.
+    const rows = h.engine.inventory.listRows();
+    const a = rows[0]!;
+    const b = rows[1]!;
+    const keyA = a.imageKey;
+    await h.repo.db.put('invRows', { ...a, imageKey: b.imageKey });
+    await h.repo.db.put('invRows', { ...b, imageKey: keyA });
+    const meta = (await h.repo.getKv<Record<string, unknown>>('inv.meta'))!;
+    delete meta.imageMapVersion;
+    await h.repo.setKv('inv.meta', meta);
+    await shutdown(h, bridge);
+    const h2 = await bootEngine(db, dir, {}, { embedder: new FakeEmbedder(), thumbnail: identityThumbnail });
+    const fixed = h2.engine.inventory.listRows();
+    expect(fixed[0]!.imageKey).toContain(`x:${fixed[0]!.excelRow}:`);
+    expect(fixed[1]!.imageKey).toContain(`x:${fixed[1]!.excelRow}:`);
+  });
+});
