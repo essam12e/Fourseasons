@@ -152,7 +152,7 @@ web.whatsapp.com tab                                   extension
 
 ### Privacy
 
-- Permissions: `storage`, `unlimitedStorage`, `offscreen`, `alarms`, plus a content script on `https://web.whatsapp.com/*` only. No host permissions and no remote code.
+- Permissions: `storage`, `unlimitedStorage`, `offscreen`, `alarms`, `scripting`, plus a content script on `https://web.whatsapp.com/*`. Google Lens / Google origins are *optional* permissions, requested only when the user first presses "Search the internet". No remote code.
 - WA-JS ships with Google Analytics and a device-name feature. `wpp-config.js` runs before WA-JS and disables both, along with link-preview servers and status sync.
 - Only monitored chats are forwarded from the page to the engine.
 - The extension never sends, edits or deletes WhatsApp messages.
