@@ -13,7 +13,7 @@
  */
 import JSZip from 'jszip';
 import type { Repository } from './database/db';
-import { KV_BACKUP_DOWNLOAD, KV_BACKUP_UPLOAD, KV_DIR_HANDLE, KV_INV_DOWNLOAD, KV_INV_IMPORT, KV_WEB_SEARCH_IMAGE } from './database/keys';
+import { KV_BACKUP_DOWNLOAD, KV_BACKUP_UPLOAD, KV_DIR_HANDLE, KV_INV_UPLOAD_IMAGE, KV_INV_DOWNLOAD, KV_INV_IMPORT, KV_WEB_SEARCH_IMAGE } from './database/keys';
 import type { Settings } from '../types';
 
 export const BACKUP_FORMAT = 'whatsapp-inventory-saver-backup';
@@ -25,7 +25,7 @@ const DAILY_KEEP = 7;
 /** Stores copied as-is (key path stores). */
 const STORES = ['tasks', 'files', 'conflicts', 'checkpoints', 'logs', 'invRows', 'invAlerts', 'invImages', 'catalog'] as const;
 /** kv entries that are temporary or cannot be serialised (the folder handle itself). */
-const KV_SKIP = new Set<string>([KV_DIR_HANDLE, KV_INV_IMPORT, KV_INV_DOWNLOAD, KV_WEB_SEARCH_IMAGE, KV_BACKUP_UPLOAD, KV_BACKUP_DOWNLOAD]);
+const KV_SKIP = new Set<string>([KV_DIR_HANDLE, KV_INV_IMPORT, KV_INV_DOWNLOAD, KV_WEB_SEARCH_IMAGE, KV_BACKUP_UPLOAD, KV_BACKUP_DOWNLOAD, KV_INV_UPLOAD_IMAGE]);
 
 export interface BackupInfo {
   createdAt: number;

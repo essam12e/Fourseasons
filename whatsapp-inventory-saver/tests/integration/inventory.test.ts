@@ -508,3 +508,66 @@ describe('Excel = exactly the table, in WhatsApp order (v1.2.1)', () => {
     ]);
   });
 });
+
+describe('adding / changing a picture from inside the tool', () => {
+  const sha = async (b: Uint8Array) => Buffer.from(await crypto.subtle.digest('SHA-256', b as Uint8Array<ArrayBuffer>)).toString('hex');
+
+  it('a row added by hand gets its picture in Excel and in the folder', async () => {
+    const { h, dir } = await setup();
+    const row = await h.engine.inventory.addRow({ sku: 'Y035', name: 'مثلث بلياردو', qty: 8 });
+    const pic = jpeg(150, 5000);
+    const res = await h.engine.inventory.setRowImage(row.id!, pic);
+    expect(res.savedFile).toBe('Y035.jpg');
+    expect(dir.files.get('Y035.jpg')).toEqual(pic);
+    const book = await exported(h, dir);
+    const atRow = (await book.images()).filter((i) => i.row === row.excelRow);
+    expect(atRow).toHaveLength(1);
+    expect(await sha((await book.mediaBytes(atRow[0]!.mediaPath))!)).toBe(await sha(pic)); // identity thumbnail in tests
+    const stored = h.engine.inventory.listRows().find((r) => r.id === row.id)!;
+    expect((await h.repo.db.get('invImages', stored.fullImageKey!))!.bytes.byteLength).toBe(pic.length);
+  });
+
+  it('changing the picture of a row from the user file replaces it in Excel (exactly one picture in the cell)', async () => {
+    const { h, dir } = await setup();
+    const row = h.engine.inventory.listRows().find((r) => r.sku.trim() === '7344')!;
+    const pic = jpeg(151, 5000);
+    await h.engine.inventory.setRowImage(row.id!, pic);
+    const book = await exported(h, dir);
+    const atRow = (await book.images()).filter((i) => i.row === row.excelRow);
+    expect(atRow).toHaveLength(1);
+    expect(await sha((await book.mediaBytes(atRow[0]!.mediaPath))!)).toBe(await sha(pic));
+    // other rows keep their original pictures
+    expect((await book.images()).filter((i) => !i.ownedByTool)).toHaveLength(5);
+  });
+
+  it('never overwrites a picture file that already exists for the SKU', async () => {
+    const { h, dir } = await setup();
+    dir.files.set('8122.jpg', jpeg(1));
+    const row = h.engine.inventory.listRows().find((r) => r.sku.trim() === '8122')!;
+    const res = await h.engine.inventory.setRowImage(row.id!, jpeg(152, 5000));
+    expect(res.savedFile).toBeUndefined();
+    expect(dir.files.get('8122.jpg')).toEqual(jpeg(1));
+  });
+
+  it('a row without a name gets a name suggestion from its new picture', async () => {
+    const { h, embedder } = await setup({
+      beforeImport: async (e) => {
+        const book = await XlsxBook.load(new Uint8Array(FIXTURE));
+        for (const img of await book.images()) await e.register((await book.mediaBytes(img.mediaPath))!, unit(img.row - 4, 8, 0.05));
+      },
+    });
+    await h.engine.inventory.buildCatalog();
+    const row = await h.engine.inventory.addRow({ sku: 'NEW-1', qty: 3 });
+    const pic = jpeg(153, 5000);
+    await embedder.register(pic, unit(5, 8, 0.1)); // looks like "شنطة كورة"
+    const res = await h.engine.inventory.setRowImage(row.id!, pic);
+    expect(res.suggestedName).toBe('شنطة كورة');
+    expect(openAlerts(h, 'name-suggested').some((a) => a.params.name === 'شنطة كورة')).toBe(true);
+  });
+
+  it('rejects files that are not pictures', async () => {
+    const { h } = await setup();
+    const row = await h.engine.inventory.addRow({ sku: 'Z1', name: 'صنف' });
+    await expect(h.engine.inventory.setRowImage(row.id!, new TextEncoder().encode('<html>'))).rejects.toThrow('not_an_image');
+  });
+});

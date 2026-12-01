@@ -262,3 +262,9 @@ html[dir='ltr'] .inv-table tr.src-manual td:first-child { box-shadow: inset 4px 
 .inv-table td:nth-child(2) .thumb-btn, .inv-table td:nth-child(2) .thumb { margin-inline: auto; }
 .inv-table th:nth-child(2) { text-align: center; }
 .qty-breakdown { display: block; text-align: center; margin-top: 3px; direction: ltr; }
+
+/* add / change picture */
+.image-drop { display: inline-block; border-radius: 10px; padding: 2px; border: 2px dashed transparent; }
+.image-drop.over { border-color: var(--brand); background: var(--brand-soft); }
+.add-image { width: 52px; height: 52px; border-radius: 8px; border: 1px dashed var(--muted); background: var(--surface-2); color: var(--text); cursor: pointer; font-size: 11.5px; font-weight: 700; line-height: 1.2; }
+.add-image:hover { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); }

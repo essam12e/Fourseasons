@@ -45,6 +45,10 @@ export interface InvRow {
   nameScore?: number;
   /** Thumbnail key in the invImages store. */
   imageKey?: string;
+  /** Full-quality picture added by the user in the tool (invImages key). */
+  fullImageKey?: string;
+  /** The user set this row's picture in the tool: it replaces any picture of the row in Excel. */
+  customImage?: boolean;
   /** The Excel file already contains a picture for this row. */
   excelHasImage: boolean;
   sources: InvSource[];

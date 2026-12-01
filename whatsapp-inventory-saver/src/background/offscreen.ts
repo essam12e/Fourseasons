@@ -11,7 +11,7 @@ import { DEFAULT_SETTINGS, type Settings } from '../types';
 import { errorMessage } from '../utils/logger';
 import { Engine, KV_DIR_HANDLE } from './engine';
 import { MediaPipeEmbedder, makeThumbnail } from '../inventory/browser-media';
-import { KV_BACKUP_DOWNLOAD, KV_BACKUP_UPLOAD } from '../storage/database/keys';
+import { KV_BACKUP_DOWNLOAD, KV_BACKUP_UPLOAD, KV_INV_UPLOAD_IMAGE } from '../storage/database/keys';
 import { KV_INV_DOWNLOAD, KV_INV_IMPORT } from '../storage/database/keys';
 import { UI_PORT_NAME, type RuntimeMessage, type UiCommand, type UiPortMessage, type UiResponse } from './messages';
 
@@ -159,6 +159,12 @@ async function handleCommand(engine: Engine, repo: Repository, c: UiCommand): Pr
       return engine.inventory.resolveAlert(c.id, c.action);
     case 'invExport':
       return engine.inventory.exportNow();
+    case 'invSetImage': {
+      const bytes = await repo.getKv<ArrayBuffer>(KV_INV_UPLOAD_IMAGE);
+      if (!bytes) throw new Error('no_image');
+      await repo.deleteKv(KV_INV_UPLOAD_IMAGE);
+      return engine.inventory.setRowImage(c.id, new Uint8Array(bytes));
+    }
     case 'invBuildDownload': {
       const { bytes, fileName } = await engine.inventory.buildWorkbook();
       await repo.setKv(KV_INV_DOWNLOAD, bytes.slice().buffer);

@@ -3,7 +3,7 @@ import type { EngineState } from '../types';
 import type { InvAlert, InvRow } from '../inventory/types';
 import type { UiCommand } from '../background/messages';
 import { isArabicName } from '../inventory/arabic';
-import { KV_INV_DOWNLOAD, KV_INV_IMPORT } from '../storage/database/keys';
+import { KV_INV_DOWNLOAD, KV_INV_IMPORT, KV_INV_UPLOAD_IMAGE } from '../storage/database/keys';
 import { getRepo, useFolder } from '../hooks/useFolder';
 import { ImageViewer, WebSearchDialog, loadFullImage, requestGooglePermission } from './ProductImage';
 import { Badge, Icon, formatTime } from '../components/ui';
@@ -52,13 +52,49 @@ function useProductTools(t: T, run: Run, act: Act) {
       setSearch({ row, image: img });
     });
   };
+  // Add / change a row's picture from the computer (file picker or drag & drop).
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [imageTarget, setImageTarget] = useState<InvRow | null>(null);
+  const setImage = (row: InvRow, file: File | undefined) =>
+    act(async () => {
+      if (!file) return;
+      if (!file.type.startsWith('image/') && !/\.(jpe?g|png|webp|gif|heic|bmp)$/i.test(file.name)) throw new Error('not_an_image');
+      const repo = await getRepo();
+      await repo.setKv(KV_INV_UPLOAD_IMAGE, await file.arrayBuffer());
+      await run({ type: 'invSetImage', id: row.id! });
+      setViewer(null);
+    });
+  const pickImage = (row: InvRow) => {
+    setImageTarget(row);
+    fileInput.current?.click();
+  };
   const elements = (
     <>
-      {viewer && <ImageViewer row={viewer} dir={folder.handle} t={t} onClose={() => setViewer(null)} onWebSearch={(row, img) => startSearch(row, img)} />}
+      <input
+        ref={fileInput}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (imageTarget) void setImage(imageTarget, f);
+          e.target.value = '';
+        }}
+      />
+      {viewer && (
+        <ImageViewer
+          row={viewer}
+          dir={folder.handle}
+          t={t}
+          onClose={() => setViewer(null)}
+          onWebSearch={(row, img) => startSearch(row, img)}
+          onChangeImage={(row) => pickImage(row)}
+        />
+      )}
       {search && <WebSearchDialog row={search.row} image={search.image} t={t} run={run} onClose={() => setSearch(null)} />}
     </>
   );
-  return { openViewer: setViewer, openSearch: startSearch, elements };
+  return { openViewer: setViewer, openSearch: startSearch, pickImage, setImage, elements };
 }
 
 function Thumb({ imageKey, onClick, title }: { imageKey?: string; onClick?: () => void; title?: string }) {
@@ -344,7 +380,28 @@ export function InventoryPanel({ state, t, run, act, lang }: { state: EngineStat
                 <tr key={r.id} className={`${!r.name ? 'needs-name' : ''} src-${r.sources.length ? 'whatsapp' : r.origin}`}>
                   <td className="ltr muted">{r.excelRow}</td>
                   <td>
-                    <Thumb imageKey={r.imageKey} onClick={() => tools.openViewer(r)} title={t('viewer.open')} />
+                    <div
+                      className="image-drop"
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.currentTarget.classList.add('over');
+                      }}
+                      onDragLeave={(e) => e.currentTarget.classList.remove('over')}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        e.currentTarget.classList.remove('over');
+                        void tools.setImage(r, e.dataTransfer.files?.[0]);
+                      }}
+                      title={t('image.drop')}
+                    >
+                      {r.imageKey ? (
+                        <Thumb imageKey={r.imageKey} onClick={() => tools.openViewer(r)} title={t('viewer.open')} />
+                      ) : (
+                        <button type="button" className="add-image" onClick={() => tools.pickImage(r)}>
+                          ＋ {t('image.short')}
+                        </button>
+                      )}
+                    </div>
                   </td>
                   <td>
                     <EditCell t={t} value={r.sku} onSave={(v) => update(r.id!, { sku: v })} />

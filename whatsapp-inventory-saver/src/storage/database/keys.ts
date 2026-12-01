@@ -10,3 +10,4 @@ export const KV_INV_DOWNLOAD = 'inv.download';
 export const KV_WEB_SEARCH_IMAGE = 'inv.webSearchImage';
 export const KV_BACKUP_UPLOAD = 'backup.upload';
 export const KV_BACKUP_DOWNLOAD = 'backup.download';
+export const KV_INV_UPLOAD_IMAGE = 'inv.uploadImage';

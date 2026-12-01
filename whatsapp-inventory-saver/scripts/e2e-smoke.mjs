@@ -407,6 +407,29 @@ print('OK' if not bad and len(rows) else 'BAD ' + str(bad) + ' of ' + str(len(ro
     return r?.name ? r : null;
   }, 15_000, 'name saved');
   assert(savedName.name === 'مطارة ماء رياضية 750 مل' && savedName.nameSource === 'web', `chosen name saved in اسم الصنف (${savedName.name}, source ${savedName.nameSource})`);
+  // ---- add a picture from the computer to a row added by hand ----
+  await dash.click('button:has-text("إضافة صف")');
+  await dash.waitForSelector('.inv-table .add-image');
+  const [chooser] = await Promise.all([dash.waitForEvent('filechooser'), dash.click('.inv-table .add-image >> nth=0')]);
+  await chooser.setFiles(resolve(root, 'tests/fixtures/upload-product.png'));
+  const manual = await waitUntil(async () => {
+    const r = await dash.evaluate(async () => {
+      const db = await new Promise((res) => {
+        const q = indexedDB.open('whatsapp-inventory-saver');
+        q.onsuccess = () => res(q.result);
+      });
+      const rows = await new Promise((res) => {
+        const q = db.transaction('invRows').objectStore('invRows').getAll();
+        q.onsuccess = () => res(q.result);
+      });
+      return rows.find((x) => x.origin === 'manual');
+    });
+    return r?.customImage ? r : null;
+  }, 20_000, 'picture added');
+  assert(!!manual.fullImageKey && !!manual.imageKey, `picture added from the computer to a row (Excel row ${manual.excelRow})`);
+  await dash.waitForSelector(`.inv-table tr:has(td:text-is("${manual.excelRow}")) img.thumb`, { timeout: 10_000 });
+  await dash.screenshot({ path: join(shots, 'image-added.png'), fullPage: true });
+
   await dash.click('text=تنبيهات الجرد');
   await dash.waitForTimeout(500);
   await dash.screenshot({ path: join(shots, 'inventory-alerts-ar.png'), fullPage: true });
@@ -427,7 +450,7 @@ print('OK' if not bad and len(rows) else 'BAD ' + str(bad) + ' of ' + str(len(ro
     return s.folder.status === 'granted' ? s : null;
   }, 15_000, 'folder after restart');
   assert(st.monitoring === 'running', 'monitoring state restored after restart');
-  assert(st.stats.saved === 7 && st.inventory.rows === 13, `progress kept after restart (saved=${st.stats.saved}, inventory rows=${st.inventory.rows})`);
+  assert(st.stats.saved === 7 && st.inventory.rows === 14, `progress kept after restart (saved=${st.stats.saved}, inventory rows=${st.inventory.rows})`);
   const wa2 = await ctx.newPage();
   await wa2.goto('https://web.whatsapp.com/');
   await wa2.waitForFunction(() => document.title === 'WhatsApp ready');

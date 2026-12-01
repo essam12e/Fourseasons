@@ -20,6 +20,10 @@ type Run = <R = unknown>(c: UiCommand) => Promise<R>;
  */
 export async function loadFullImage(row: InvRow, dir: DirectoryHandleLike | null): Promise<Blob | null> {
   const repo = await getRepo();
+  if (row.fullImageKey) {
+    const full = await repo.db.get('invImages', row.fullImageKey);
+    if (full) return new Blob([full.bytes], { type: full.mime });
+  }
   if (dir) {
     for (const src of row.sources) {
       const task = await repo.getTask(src.msgId);
@@ -77,12 +81,14 @@ export function ImageViewer({
   t,
   onClose,
   onWebSearch,
+  onChangeImage,
 }: {
   row: InvRow;
   dir: DirectoryHandleLike | null;
   t: T;
   onClose: () => void;
   onWebSearch: (row: InvRow, image: Blob) => void;
+  onChangeImage: (row: InvRow) => void;
 }) {
   const [blob, setBlob] = useState<Blob | null>(null);
   const [loading, setLoading] = useState(true);
@@ -110,6 +116,9 @@ export function ImageViewer({
           </div>
           <button className="btn primary" disabled={!blob} onClick={() => blob && onWebSearch(row, blob)}>
             🌐 {t('web.search')}
+          </button>
+          <button className="btn" onClick={() => onChangeImage(row)}>
+            🖼️ {blob ? t('image.change') : t('image.add')}
           </button>
           <button className="btn" onClick={onClose}>
             {t('viewer.close')}

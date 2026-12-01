@@ -15,7 +15,9 @@
  *    overwritten without the user's decision.
  */
 import type { Repository } from '../storage/database/db';
-import { readFileHash, tryGetFile, writeVerified, FolderError, type DirectoryHandleLike } from '../storage/filesystem/folder';
+import { readFileHash, tryGetFile, writeVerified, findExistingSkuFiles, FolderError, type DirectoryHandleLike } from '../storage/filesystem/folder';
+import { sniffImage } from '../utils/image';
+import { imagePixelSize } from '../utils/image-size';
 import { sha256Hex } from '../utils/bytes';
 import { errorMessage } from '../utils/logger';
 import { normalizeCaption } from '../utils/text';
@@ -584,6 +586,70 @@ export class InventoryManager {
     this.changed();
   }
 
+  /**
+   * The user adds / replaces a row's picture from inside the tool. The picture
+   * is kept in full quality, used in Excel (centred, replacing the row's old
+   * picture), saved in the folder as <SKU>.<ext> when no file has that name yet
+   * (never overwritten), learned by the image search, and used to suggest a
+   * name when the row has none.
+   */
+  async setRowImage(id: number, bytes: Uint8Array): Promise<{ savedFile?: string; suggestedName?: string }> {
+    const row = this.rows.get(id);
+    if (!row) throw new InventoryError('row_not_found');
+    const format = sniffImage(bytes);
+    if (!format) throw new InventoryError('not_an_image');
+    const stamp = this.now();
+    const fullKey = `u:${id}:${stamp}:full`;
+    const size = imagePixelSize(bytes) ?? { width: 800, height: 800 };
+    await this.deps.repo.db.put('invImages', { key: fullKey, bytes: bytes.slice().buffer, mime: format.mime, width: size.width, height: size.height });
+    const thumbKey = (await this.storeThumbnail(`u:${id}:${stamp}`, bytes)) ?? fullKey;
+    const oldKeys = [row.imageKey, row.fullImageKey].filter((k): k is string => !!k && k.startsWith('u:'));
+    if (row.imageKey) {
+      this.catalog.delete(row.imageKey);
+      await this.deps.repo.db.delete('catalog', row.imageKey);
+    }
+    row.imageKey = thumbKey;
+    row.fullImageKey = fullKey;
+    row.customImage = true;
+    await this.putRow(row);
+    for (const k of oldKeys) await this.deps.repo.db.delete('invImages', k);
+
+    // Copy into the folder under the SKU name – only if no picture of that SKU exists yet.
+    let savedFile: string | undefined;
+    const dir = this.deps.getDirectory();
+    const sku = sanitizeSku(row.sku.trim());
+    if (dir && sku) {
+      try {
+        if (!(await findExistingSkuFiles(dir, sku)).length) {
+          const name = `${sku}.${format.ext}`;
+          await writeVerified(dir, name, bytes, await sha256Hex(bytes));
+          savedFile = name;
+        }
+      } catch {
+        /* folder not writable – the picture is still kept in the tool and in Excel */
+      }
+    }
+    const vector = await this.embed(bytes);
+    let suggestedName: string | undefined;
+    if (!row.name) {
+      const name = await this.resolveName(row.sku, vector);
+      if (name) {
+        row.name = name.name;
+        row.nameSource = name.source;
+        row.nameScore = name.score;
+        await this.putRow(row);
+        suggestedName = name.name;
+        if (name.source === 'image') await this.raise('name-suggested', { rowId: row.id, sku: row.sku, params: { sku: row.sku, name: name.name, score: Math.round((name.score ?? 0) * 100) } });
+        for (const a of this.alerts.values()) if (a.status === 'open' && a.rowId === id && a.type === 'name-not-found') await this.closeAlert(a, 'name-from-picture');
+      }
+    }
+    await this.learn(row, vector);
+    await this.deps.log('success', 'inv.imageSet', { sku: row.sku.trim() || String(row.excelRow) });
+    this.scheduleExport();
+    this.changed();
+    return { savedFile, suggestedName };
+  }
+
   /** Apply the user's decision on an alert. */
   async resolveAlert(id: number, action: string): Promise<void> {
     const a = this.alerts.get(id);
@@ -879,8 +945,9 @@ export class InventoryManager {
           row.seq = lastSeq;
         }
       }
-      // Rows added by the tool get their own picture, centred in the picture cell.
-      if (row.origin !== 'imported' && row.imageKey && cols.image) {
+      // Rows added by the tool – and rows whose picture the user set in the tool – get their own picture.
+      if (row.customImage && cols.image) await book.removeImagesAt(r, cols.image);
+      if ((row.origin !== 'imported' || row.customImage) && row.imageKey && cols.image) {
         const img = await this.deps.repo.db.get('invImages', row.imageKey);
         if (img) {
           await book.addImage(r, cols.image, new Uint8Array(img.bytes), img.mime === 'image/png' ? 'png' : 'jpeg', { width: img.width, height: img.height });
