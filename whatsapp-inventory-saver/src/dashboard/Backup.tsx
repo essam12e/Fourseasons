@@ -14,7 +14,7 @@ type Act = (fn: () => Promise<unknown>) => Promise<void>;
 function describe(info: BackupInfo, t: T): string {
   return t('backup.summary', {
     date: new Date(info.createdAt).toLocaleString(),
-    rows: info.counts.inventoryRows,
+    files: info.counts.files ?? info.counts.saved,
     messages: info.counts.tasks,
     saved: info.counts.saved,
   });

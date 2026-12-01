@@ -419,10 +419,10 @@ describe('historical scan', () => {
   });
 });
 
-describe('basic edition (images only)', () => {
-  it('saves pictures exactly as before and writes no inventory / Excel at all', async () => {
+describe('images only', () => {
+  it('saves pictures straight into the folder and writes no Excel file at all', async () => {
     const { wa, dir, db } = setup();
-    const h = await bootEngine(db, dir, {}, { inventoryEnabled: false });
+    const h = await bootEngine(db, dir);
     await h.engine.start();
     const bridge = await connectWhatsApp(h.engine, wa, CHAT);
     await bridge.deliverBatch([
@@ -433,8 +433,11 @@ describe('basic edition (images only)', () => {
     ]);
     await settle(h);
     expect(dir.names()).toEqual(['7095-1.jpg', '7392-205-2.jpg']);
-    expect(await h.repo.db.count('invRows')).toBe(0);
-    expect(h.engine.getState().inventory!.configured).toBe(false);
+    expect(dir.names().some((n) => n.endsWith('.xlsx'))).toBe(false);
+    expect((await h.repo.listFiles()).map((f) => [f.filename, f.source]).sort()).toEqual([
+      ['7095-1.jpg', 'written'],
+      ['7392-205-2.jpg', 'written'],
+    ]);
     expect(h.engine.state.stats).toMatchObject({ saved: 2, missingSku: 1 });
   });
 });

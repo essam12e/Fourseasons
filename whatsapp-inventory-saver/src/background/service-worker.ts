@@ -5,6 +5,7 @@
  */
 import { loadSettings, SETTINGS_KEY, mergeSettings } from '../utils/settings';
 import type { RuntimeMessage } from './messages';
+import { initSeen } from '../utils/gallery';
 import type { Settings } from '../types';
 
 const OFFSCREEN_PATH = 'src/background/offscreen.html';
@@ -26,7 +27,7 @@ async function ensureOffscreen(): Promise<void> {
       .createDocument({
         url: OFFSCREEN_PATH,
         reasons: [chrome.offscreen.Reason.BLOBS],
-        justification: 'Runs the local inventory engine: hashes images and writes them to the folder the user selected.',
+        justification: 'Runs the local engine: hashes images and writes them to the folder the user selected.',
       })
       .catch((e: unknown) => {
         if (!String(e).includes('single offscreen')) throw e;
@@ -52,6 +53,8 @@ async function openDashboard(hash = ''): Promise<void> {
 
 chrome.runtime.onInstalled.addListener((details) => {
   void ensureOffscreen();
+  // Pictures saved before this install/update are not marked "new" in the gallery.
+  void initSeen();
   if (details.reason === 'install') void openDashboard();
 });
 chrome.runtime.onStartup.addListener(() => void ensureOffscreen());

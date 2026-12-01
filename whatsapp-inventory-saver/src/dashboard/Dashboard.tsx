@@ -4,20 +4,21 @@ import { useEngine } from '../hooks/useEngine';
 import { useSettings } from '../hooks/useSettings';
 import { getRepo, useFolder } from '../hooks/useFolder';
 import { Badge, Icon, LogList, Logo, StatsGrid, folderTone, formatTime, monitoringTone, waTone } from '../components/ui';
-import { listImageFiles, tryGetFile, type DirectoryHandleLike, type FolderEntry } from '../storage/filesystem/folder';
+import { tryGetFile, type DirectoryHandleLike } from '../storage/filesystem/folder';
 import { extractSku } from '../engines/sku-parser';
-import { extractQuantity } from '../inventory/caption';
-import { ExcelStatusBanner, InventoryAlertsPanel, InventoryPanel } from './Inventory';
+import { extractQuantity } from '../engines/sku-parser/quantity';
+import { GalleryPanel } from './Gallery';
 import { BackupBanner, BackupSection } from './Backup';
 
-type Tab = 'activity' | 'inventory' | 'invAlerts' | 'review' | 'conflicts' | 'failed' | 'folder' | 'settings';
+type Tab = 'gallery' | 'activity' | 'review' | 'conflicts' | 'failed' | 'settings';
 type T = (key: string, params?: Record<string, string | number>) => string;
 
 export function Dashboard() {
   const { settings, update, t } = useSettings();
   const { state, logs, setLogs, run } = useEngine();
   const folder = useFolder();
-  const [tab, setTab] = useState<Tab>('activity');
+  const [tab, setTab] = useState<Tab>('gallery');
+  const [newCount, setNewCount] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -78,7 +79,6 @@ export function Dashboard() {
       </header>
 
       <BackupBanner state={state} t={t} run={run} act={act} />
-      {__INVENTORY__ && <ExcelStatusBanner state={state} t={t} run={run} act={act} />}
       {fs.status === 'permission-required' && (
         <div className="banner warning">
           <span className="grow">{t('banner.folderPermission')}</span>
@@ -198,7 +198,11 @@ export function Dashboard() {
                 {t('btn.reconnectFolder')}
               </button>
             )}
-            <button className="btn" disabled={fs.status === 'not-selected'} onClick={() => setTab('folder')}>
+            <button className="btn" disabled={fs.status === 'not-selected'} onClick={() => {
+                setTab('gallery');
+                document.getElementById('tabs')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+            >
               <Icon name="external" />
               {t('btn.openFolder')}
             </button>
@@ -278,21 +282,15 @@ export function Dashboard() {
         </div>
       </section>
 
-      <section className="card">
+      <section className="card" id="tabs">
         <nav className="tabs">
           {(
             [
+              ['gallery', newCount],
               ['activity', 0],
-              ...((__INVENTORY__
-                ? [
-                    ['inventory', state.inventory?.needName ?? 0],
-                    ['invAlerts', state.inventory?.openAlerts ?? 0],
-                  ]
-                : []) as [Tab, number][]),
               ['review', state.stats.missingSku],
               ['conflicts', state.stats.conflicts],
               ['failed', state.stats.failed],
-              ['folder', 0],
               ['settings', 0],
             ] as [Tab, number][]
           ).map(([id, count]) => (
@@ -320,12 +318,10 @@ export function Dashboard() {
             <LogList logs={logs} t={t} />
           </>
         )}
-        {__INVENTORY__ && tab === 'inventory' && <InventoryPanel state={state} t={t} run={run} act={act} lang={settings.language} />}
-        {__INVENTORY__ && tab === 'invAlerts' && <InventoryAlertsPanel state={state} t={t} run={run} act={act} />}
         {tab === 'review' && <ReviewPanel t={t} refreshKey={statsKey} act={act} run={run} />}
         {tab === 'conflicts' && <ConflictsPanel t={t} refreshKey={statsKey} act={act} run={run} dir={folder.handle} />}
         {tab === 'failed' && <FailedPanel t={t} refreshKey={statsKey} act={act} run={run} />}
-        {tab === 'folder' && <FolderPanel t={t} refreshKey={statsKey} dir={fs.status === 'granted' ? folder.handle : null} />}
+        {tab === 'gallery' && <GalleryPanel t={t} refreshKey={statsKey} dir={fs.status === 'granted' ? folder.handle : null} onNewCount={setNewCount} />}
         {tab === 'settings' && (
           <>
             <SettingsPanel t={t} settings={settings} update={update} act={act} run={run} connected={wa.state === 'connected'} />
@@ -338,7 +334,7 @@ export function Dashboard() {
       </section>
 
       <p className="hint" style={{ textAlign: 'center', marginTop: 16 }}>
-        {t(__INVENTORY__ ? 'settings.privacy' : 'settings.privacy.basic')}
+        {t('settings.privacy')}
       </p>
       {toast && <div className="toast">{toast}</div>}
     </div>
@@ -530,39 +526,6 @@ function ConflictsPanel({ t, refreshKey, act, run, dir }: { t: T; refreshKey: st
         <ConflictItem key={c.msgId} c={c} t={t} act={act} run={run} dir={dir} />
       ))}
     </div>
-  );
-}
-
-function Thumb({ dir, name }: { dir: DirectoryHandleLike; name: string }) {
-  const url = useObjectUrl(async () => (await dir.getFileHandle(name)).getFile(), [dir, name]);
-  return <img loading="lazy" src={url ?? undefined} alt={name} />;
-}
-
-function FolderPanel({ t, refreshKey, dir }: { t: T; refreshKey: string; dir: DirectoryHandleLike | null }) {
-  const [files, setFiles] = useState<FolderEntry[] | null>(null);
-  useEffect(() => {
-    if (!dir) return;
-    void listImageFiles(dir)
-      .then(setFiles)
-      .catch(() => setFiles([]));
-  }, [dir, refreshKey]);
-  if (!dir) return <div className="empty">{t('folder.permission-required')}</div>;
-  if (!files) return <div className="empty">…</div>;
-  if (!files.length) return <div className="empty">{t('folder.empty')}</div>;
-  return (
-    <>
-      <p className="hint">
-        <b className="ltr">{dir.name}</b> · {t('folder.count', { count: files.length })} · {t('folder.notice')}
-      </p>
-      <div className="gallery">
-        {files.slice(0, 400).map((f) => (
-          <figure key={f.name}>
-            <Thumb dir={dir} name={f.name} />
-            <figcaption>{f.name}</figcaption>
-          </figure>
-        ))}
-      </div>
-    </>
   );
 }
 

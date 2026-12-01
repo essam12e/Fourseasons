@@ -60,7 +60,7 @@ export class BackupService {
 
   private async isEmptyInstall(): Promise<boolean> {
     const db = this.deps.repo.db;
-    return (await db.count('tasks')) === 0 && (await db.count('invRows')) === 0;
+    return (await db.count('tasks')) === 0;
   }
 
   /** Call after any data change: writes ~15 s after the last change (at most 60 s late). */

@@ -1,4 +1,5 @@
-// Real-Chromium smoke test of the BASIC edition (build with WIS_EDITION=basic first).
+// Real-Chromium smoke test: loads dist/ (npm run build first), fakes WhatsApp Web,
+// checks pictures are saved straight into the folder and shown in the gallery.
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
@@ -10,7 +11,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = resolve(root, 'dist');
 const shots = resolve(root, 'test-results');
 mkdirSync(shots, { recursive: true });
-const profile = mkdtempSync(join(tmpdir(), 'wis-basic-'));
+const profile = mkdtempSync(join(tmpdir(), 'wis-e2e-'));
 const CHAT = '966500000000@c.us';
 const page = `<!doctype html><html><head><meta charset="utf-8"><title>WhatsApp</title>
 <style>#main{height:400px;display:flex;flex-direction:column}#scroller{overflow-y:auto;flex:1}.row{min-height:120px}</style></head>
@@ -21,7 +22,7 @@ window.addRow=async(caption,seed)=>{const m=document.createElement('div');m.setA
 window.addEventListener('load',()=>{const m=document.createElement('div');m.setAttribute('data-id','false_${CHAT}_TXT0');m.textContent='صباح الخير';document.getElementById('scroller').appendChild(m);document.title='WhatsApp ready';});
 </script></body></html>`;
 let failed = false;
-const ok = (c, m) => (c ? console.log('[basic] ✓', m) : ((failed = true), console.error('[basic] ✗', m)));
+const ok = (c, m) => (c ? console.log('[e2e] ✓', m) : ((failed = true), console.error('[e2e] ✗', m)));
 const ctx = await chromium.launchPersistentContext(profile, { headless: true, channel: 'chromium', args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`] });
 try {
   await ctx.route('https://web.whatsapp.com/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: page }));
@@ -44,7 +45,7 @@ try {
   const wa = await ctx.newPage();
   await wa.goto('https://web.whatsapp.com/');
   await wa.waitForFunction(() => document.title === 'WhatsApp ready');
-  console.log('[basic] waiting for WhatsApp connection (~45 s)…');
+  console.log('[e2e] waiting for WhatsApp connection (~45 s)…');
   for (let i = 0; i < 120; i++) {
     const s = (await cmd({ type: 'getState' })).data;
     if (s.wa.state === 'connected' && s.wa.activeChat) break;
@@ -62,9 +63,42 @@ try {
   ok(JSON.stringify(files) === JSON.stringify(['7095-1.jpg', '7392-205-2.jpg']), `saved only pictures with SKU + count, no Excel file (${files.join(', ')})`);
   const st = (await cmd({ type: 'getState' })).data;
   ok(st.stats.saved === 2 && st.stats.missingSku === 1, `stats saved=${st.stats.saved} review=${st.stats.missingSku}`);
+  const manifest = await dash.evaluate(() => chrome.runtime.getManifest());
+  ok(!manifest.permissions.includes('scripting') && !manifest.optional_host_permissions, `no extra permissions (${manifest.permissions.join(', ')})`);
+
+  // ---- gallery: saved pictures with a "new" marker + search ----
+  await dash.setViewportSize({ width: 1100, height: 900 });
   await dash.reload();
-  await dash.waitForSelector('text=تم الحفظ بنجاح');
-  await dash.screenshot({ path: join(shots, 'basic-dashboard.png'), fullPage: true });
+  await dash.waitForSelector('.gallery figure');
+  const tabsNow = await dash.$$eval('nav.tabs .tab', (b) => b.map((x) => x.textContent));
+  ok(tabsNow[0].startsWith('الصور المحفوظة') && tabsNow[0].includes('2'), `gallery is the first tab with 2 new (${tabsNow[0]})`);
+  const cards = () => dash.$$eval('.gallery figure', (f) => f.map((x) => [x.dataset.file, x.classList.contains('is-new'), !!x.querySelector('.new-badge')]));
+  ok(JSON.stringify(await cards()) === JSON.stringify([['7095-1.jpg', true, true], ['7392-205-2.jpg', true, true]]), `both saved pictures shown with «جديد» (${JSON.stringify(await cards())})`);
+  await dash.waitForFunction(() => [...document.querySelectorAll('.gallery img')].every((i) => i.complete && i.naturalWidth > 0));
+  await dash.screenshot({ path: join(shots, 'gallery.png') });
+  await dash.fill('.gallery-tools input[type=search]', '٧٠٩٥ -١');
+  ok(JSON.stringify((await cards()).map((c) => c[0])) === '["7095-1.jpg"]', 'search with Arabic digits finds 7095-1');
+  await dash.fill('.gallery-tools input[type=search]', 'xyz');
+  ok((await cards()).length === 0 && (await dash.isVisible('text=لا توجد صور مطابقة للبحث.')), 'search with no match');
+  await dash.fill('.gallery-tools input[type=search]', '');
+  await dash.click('.gallery figure[data-file="7392-205-2.jpg"] .thumb');
+  await dash.waitForSelector('.viewer img');
+  const viewerText = await dash.textContent('.viewer');
+  ok(viewerText.includes('7392-205-2') && viewerText.includes('العدد 6'), 'viewer shows the picture with SKU and message text');
+  await dash.screenshot({ path: join(shots, 'viewer.png') });
+  await dash.keyboard.press('Escape');
+  await dash.waitForFunction(() => !document.querySelector('.gallery figure[data-file="7392-205-2.jpg"].is-new'));
+  ok(true, 'opened picture is no longer marked new');
+  const popup = await ctx.newPage();
+  await popup.goto(`chrome-extension://${id}/src/popup/index.html`);
+  await popup.waitForSelector('.banner.new-images');
+  const popupText = (await popup.textContent('.banner.new-images')).replace(/[\u2066-\u2069]/g, '');
+  ok(popupText.includes('صور جديدة محفوظة: 1'), `popup new count (${popupText})`);
+  await popup.screenshot({ path: join(shots, 'popup.png') });
+  await popup.close();
+  await dash.click('text=تعليم الكل كمُشاهَد');
+  await dash.waitForFunction(() => document.querySelectorAll('.gallery figure.is-new').length === 0);
+  ok(true, 'mark all as seen clears the markers');
 } catch (e) {
   failed = true;
   console.error(e);
@@ -72,5 +106,5 @@ try {
   await ctx.close();
   rmSync(profile, { recursive: true, force: true });
 }
-console.log(failed ? '[basic] FAILED' : '[basic] PASSED');
+console.log(failed ? '[e2e] FAILED' : '[e2e] PASSED');
 process.exit(failed ? 1 : 0);

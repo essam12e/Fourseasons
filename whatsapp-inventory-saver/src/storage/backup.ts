@@ -6,14 +6,14 @@
  * (sub-folder "نسخ احتياطية - حافظ المخزون"), refreshed automatically after
  * every change. After reinstalling, the user selects the same folder and
  * everything is restored from the last operation: processed messages (so
- * nothing is downloaded or counted twice), the inventory table with pictures,
- * alerts, checkpoints, the imported Excel original, settings and the log.
+ * nothing is downloaded twice), saved-file records, checkpoints, settings
+ * and the log.
  *
  * Format: a zip with data.json + binary parts (thumbnails, workbook, vectors).
  */
 import JSZip from 'jszip';
 import type { Repository } from './database/db';
-import { KV_BACKUP_DOWNLOAD, KV_BACKUP_UPLOAD, KV_DIR_HANDLE, KV_INV_UPLOAD_IMAGE, KV_INV_DOWNLOAD, KV_INV_IMPORT, KV_WEB_SEARCH_IMAGE } from './database/keys';
+import { KV_BACKUP_DOWNLOAD, KV_BACKUP_UPLOAD, KV_DIR_HANDLE, LEGACY_KV_KEYS } from './database/keys';
 import type { Settings } from '../types';
 
 export const BACKUP_FORMAT = 'whatsapp-inventory-saver-backup';
@@ -23,14 +23,14 @@ export const BACKUP_LATEST = 'آخر نسخة احتياطية.wisbackup';
 const DAILY_KEEP = 7;
 
 /** Stores copied as-is (key path stores). */
-const STORES = ['tasks', 'files', 'conflicts', 'checkpoints', 'logs', 'invRows', 'invAlerts', 'invImages', 'catalog'] as const;
+const STORES = ['tasks', 'files', 'conflicts', 'checkpoints', 'logs'] as const;
 /** kv entries that are temporary or cannot be serialised (the folder handle itself). */
-const KV_SKIP = new Set<string>([KV_DIR_HANDLE, KV_INV_IMPORT, KV_INV_DOWNLOAD, KV_WEB_SEARCH_IMAGE, KV_BACKUP_UPLOAD, KV_BACKUP_DOWNLOAD, KV_INV_UPLOAD_IMAGE]);
+const KV_SKIP = new Set<string>([KV_DIR_HANDLE, KV_BACKUP_UPLOAD, KV_BACKUP_DOWNLOAD, ...LEGACY_KV_KEYS]);
 
 export interface BackupInfo {
   createdAt: number;
   appVersion: string;
-  counts: { tasks: number; saved: number; inventoryRows: number; alerts: number; pictures: number };
+  counts: { tasks: number; saved: number; files: number };
 }
 
 interface BackupData extends BackupInfo {
@@ -104,9 +104,7 @@ export async function createBackup(repo: Repository, settings: Settings | null, 
     counts: {
       tasks: tasks.length,
       saved: tasks.filter((t) => t.status === 'completed').length,
-      inventoryRows: stores.invRows!.length,
-      alerts: (stores.invAlerts as { status?: string }[]).filter((a) => a.status === 'open').length,
-      pictures: stores.invImages!.length,
+      files: stores.files!.length,
     },
   };
   const bins: Uint8Array[] = [];
@@ -155,14 +153,14 @@ export async function restoreBackup(repo: Repository, bytes: Uint8Array | ArrayB
     for (const v of d.stores[s] ?? []) await store.put(v as never);
   }
   const kvStore = tx.objectStore('kv');
-  for (const [k, v] of d.kv) await kvStore.put(v, k);
+  for (const [k, v] of d.kv) if (!KV_SKIP.has(k)) await kvStore.put(v, k); // older backups may carry removed Excel data
   if (dirHandle !== undefined) await kvStore.put(dirHandle, KV_DIR_HANDLE);
   await tx.done;
   return { settings: d.settings, info: { createdAt: d.createdAt, appVersion: d.appVersion, counts: d.counts } };
 }
 
-export function isEmptyInstall(counts: { tasks: number; rows: number }): boolean {
-  return counts.tasks === 0 && counts.rows === 0;
+export function isEmptyInstall(counts: { tasks: number }): boolean {
+  return counts.tasks === 0;
 }
 
 export function dailyBackupName(ts: number): string {

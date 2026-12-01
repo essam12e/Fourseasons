@@ -14,8 +14,6 @@ export default defineConfig({
   plugins: [react()],
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
-    // WIS_EDITION=basic → images only (no inventory / Excel / image search).
-    __INVENTORY__: JSON.stringify(process.env.WIS_EDITION !== 'basic'),
   },
   base: '',
   build: {
@@ -29,7 +27,6 @@ export default defineConfig({
         popup: resolve(__dirname, 'src/popup/index.html'),
         dashboard: resolve(__dirname, 'src/dashboard/index.html'),
         offscreen: resolve(__dirname, 'src/background/offscreen.html'),
-        search: resolve(__dirname, 'src/search/index.html'),
         'service-worker': resolve(__dirname, 'src/background/service-worker.ts'),
       },
       output: {

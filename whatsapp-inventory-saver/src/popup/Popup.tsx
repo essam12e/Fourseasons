@@ -1,13 +1,22 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useEngine } from '../hooks/useEngine';
 import { useSettings } from '../hooks/useSettings';
 import { Badge, Icon, LogList, Logo, Stat, folderTone, monitoringTone, waTone } from '../components/ui';
 import type { RuntimeMessage } from '../background/messages';
+import { getRepo } from '../hooks/useFolder';
+import { countNew, loadSeen } from '../utils/gallery';
 
 export function Popup() {
   const { t } = useSettings();
   const { state, logs, run } = useEngine();
   const [busy, setBusy] = useState(false);
+  const [newCount, setNewCount] = useState(0);
+  const saved = state?.stats.saved ?? 0;
+  useEffect(() => {
+    void Promise.all([getRepo().then((r) => r.listFiles()), loadSeen()])
+      .then(([files, seen]) => setNewCount(countNew(files, seen)))
+      .catch(() => undefined);
+  }, [saved]);
   const openDashboard = () => {
     void chrome.runtime.sendMessage({ kind: 'sw.openDashboard' } satisfies RuntimeMessage);
     window.close();
@@ -52,11 +61,14 @@ export function Popup() {
             <Stat label={t('stats.duplicates')} value={state.stats.duplicates} />
             <Stat label={t('stats.missingSku')} value={state.stats.missingSku} tone={state.stats.missingSku ? 'warning' : undefined} />
           </div>
-          {__INVENTORY__ && (state.inventory?.openAlerts ?? 0) > 0 && (
-            <div className="banner warning">
+          {newCount > 0 && (
+            <div className="banner new-images">
               <span className="grow">
-                {t('tab.invAlerts')}: {state.inventory!.openAlerts}
+                <span className="new-badge static">{t('gallery.new')}</span> {t('popup.newImages', { count: newCount })}
               </span>
+              <button className="btn small primary" onClick={openDashboard}>
+                {t('popup.viewImages')}
+              </button>
             </div>
           )}
           {state.folder.status !== 'granted' && (

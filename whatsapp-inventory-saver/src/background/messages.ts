@@ -20,18 +20,6 @@ export type UiCommand =
   | { type: 'dismiss'; msgId: string }
   | { type: 'resolveConflict'; msgId: string; action: 'keep' | 'replace' }
   | { type: 'listChats' }
-  | { type: 'invImport'; fileName: string }
-  | { type: 'invCreate'; fileName?: string }
-  | { type: 'invUpdateRow'; id: number; nameSource?: 'manual' | 'web'; patch: { barcode?: string; sku?: string; name?: string; unit?: string; qty?: number | null; notes?: string } }
-  | { type: 'invAddRow'; row: { barcode?: string; sku?: string; name?: string; unit?: string; qty?: number | null; notes?: string } }
-  | { type: 'invDeleteRow'; id: number }
-  | { type: 'invResolveAlert'; id: number; action: string }
-  | { type: 'invExport' }
-  | { type: 'invResolveExternal'; action: 'reimport' | 'overwrite' }
-  | { type: 'invSetImage'; id: number }
-  | { type: 'invBuildDownload' }
-  | { type: 'auditStart' }
-  | { type: 'auditStop' }
   | { type: 'backupNow' }
   | { type: 'backupRestore'; fromUpload: boolean }
   | { type: 'backupDownload' }

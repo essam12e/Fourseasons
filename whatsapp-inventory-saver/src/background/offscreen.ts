@@ -10,9 +10,7 @@ import { PORT_NAME, type PortToEngine } from '../whatsapp/protocol';
 import { DEFAULT_SETTINGS, type Settings } from '../types';
 import { errorMessage } from '../utils/logger';
 import { Engine, KV_DIR_HANDLE } from './engine';
-import { MediaPipeEmbedder, makeThumbnail } from '../inventory/browser-media';
-import { KV_BACKUP_DOWNLOAD, KV_BACKUP_UPLOAD, KV_INV_UPLOAD_IMAGE } from '../storage/database/keys';
-import { KV_INV_DOWNLOAD, KV_INV_IMPORT } from '../storage/database/keys';
+import { KV_BACKUP_DOWNLOAD, KV_BACKUP_UPLOAD } from '../storage/database/keys';
 import { UI_PORT_NAME, type RuntimeMessage, type UiCommand, type UiPortMessage, type UiResponse } from './messages';
 
 const uiPorts = new Set<chrome.runtime.Port>();
@@ -48,9 +46,6 @@ const booted: Promise<{ engine: Engine; repo: Repository }> = (async () => {
     repo,
     loadDirectory: async () => (await repo.getKv<DirectoryHandleLike>(KV_DIR_HANDLE)) ?? null,
     emit: (m) => (m.kind === 'engine.state' ? toUi({ kind: 'state', state: m.state }) : toUi({ kind: 'log', entry: m.entry })),
-    inventoryEnabled: __INVENTORY__,
-    embedder: __INVENTORY__ ? new MediaPipeEmbedder(chrome.runtime.getURL('vendor/mediapipe/wasm'), chrome.runtime.getURL('models/mobilenet_v3_large_embedder.tflite')) : null,
-    thumbnail: (bytes) => makeThumbnail(bytes, 320),
     appVersion: __APP_VERSION__, // offscreen documents have no chrome.runtime.getManifest()
   });
   await engine.boot(await getSettings());
@@ -141,42 +136,6 @@ async function handleCommand(engine: Engine, repo: Repository, c: UiCommand): Pr
       return engine.listChats();
     case 'clearLogs':
       return repo.clearLogs();
-    case 'invImport': {
-      const bytes = await repo.getKv<ArrayBuffer>(KV_INV_IMPORT);
-      if (!bytes) throw new Error('import_missing');
-      const res = await engine.inventory.importWorkbook(new Uint8Array(bytes), c.fileName);
-      await repo.deleteKv(KV_INV_IMPORT);
-      return res;
-    }
-    case 'invCreate':
-      return engine.inventory.createNewWorkbook(c.fileName);
-    case 'invUpdateRow':
-      return engine.inventory.updateRow(c.id, c.patch, c.nameSource);
-    case 'invAddRow':
-      return engine.inventory.addRow(c.row);
-    case 'invDeleteRow':
-      return engine.inventory.deleteRow(c.id);
-    case 'invResolveAlert':
-      return engine.inventory.resolveAlert(c.id, c.action);
-    case 'invExport':
-      return engine.inventory.exportNow();
-    case 'invResolveExternal':
-      return engine.inventory.resolveExternal(c.action);
-    case 'invSetImage': {
-      const bytes = await repo.getKv<ArrayBuffer>(KV_INV_UPLOAD_IMAGE);
-      if (!bytes) throw new Error('no_image');
-      await repo.deleteKv(KV_INV_UPLOAD_IMAGE);
-      return engine.inventory.setRowImage(c.id, new Uint8Array(bytes));
-    }
-    case 'invBuildDownload': {
-      const { bytes, fileName } = await engine.inventory.buildWorkbook();
-      await repo.setKv(KV_INV_DOWNLOAD, bytes.slice().buffer);
-      return { fileName, size: bytes.length };
-    }
-    case 'auditStart':
-      return engine.startAudit();
-    case 'auditStop':
-      return engine.stopAudit();
     case 'backupNow':
       return engine.backup.writeNow(true);
     case 'backupDismiss':

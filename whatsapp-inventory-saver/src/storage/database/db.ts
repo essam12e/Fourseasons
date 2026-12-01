@@ -13,10 +13,10 @@ import type {
   TaskStatus,
 } from '../../types';
 import { ACTIVE_STATUSES, isSettled } from '../../types';
-import type { CatalogEntry, InvAlert, InvImage, InvRow } from '../../inventory/types';
+import { LEGACY_KV_KEYS } from './keys';
 
 export const DB_NAME = 'whatsapp-inventory-saver';
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 const MAX_LOGS = 500;
 
 interface WisSchema extends DBSchema {
@@ -30,17 +30,13 @@ interface WisSchema extends DBSchema {
   checkpoints: { key: string; value: ChatCheckpoint };
   logs: { key: number; value: LogEntry; indexes: { 'by-ts': number } };
   kv: { key: string; value: unknown };
-  invRows: { key: number; value: InvRow; indexes: { 'by-sku': string; 'by-excel-row': number } };
-  invAlerts: { key: number; value: InvAlert; indexes: { 'by-status': string; 'by-msg': string } };
-  invImages: { key: string; value: InvImage };
-  catalog: { key: string; value: CatalogEntry };
 }
 
 export type WisDB = IDBPDatabase<WisSchema>;
 
 export async function openDatabase(name = DB_NAME): Promise<WisDB> {
   return openDB<WisSchema>(name, DB_VERSION, {
-    upgrade(db, oldVersion) {
+    upgrade(db, oldVersion, _newVersion, transaction) {
       if (oldVersion < 1) {
         const tasks = db.createObjectStore('tasks', { keyPath: 'msgId' });
         tasks.createIndex('by-status', 'status');
@@ -56,16 +52,14 @@ export async function openDatabase(name = DB_NAME): Promise<WisDB> {
         logs.createIndex('by-ts', 'ts');
         db.createObjectStore('kv');
       }
-      if (oldVersion < 2) {
-        // v2: inventory ledger (Excel), alerts, thumbnails and the image-search catalog.
-        const rows = db.createObjectStore('invRows', { keyPath: 'id', autoIncrement: true });
-        rows.createIndex('by-sku', 'skuKey');
-        rows.createIndex('by-excel-row', 'excelRow');
-        const alerts = db.createObjectStore('invAlerts', { keyPath: 'id', autoIncrement: true });
-        alerts.createIndex('by-status', 'status');
-        alerts.createIndex('by-msg', 'msgId');
-        db.createObjectStore('invImages', { keyPath: 'key' });
-        db.createObjectStore('catalog', { keyPath: 'key' });
+      if (oldVersion >= 2) {
+        // v3: the inventory / Excel feature was removed – drop its stores and data.
+        const legacy = db as unknown as IDBPDatabase;
+        for (const name of ['invRows', 'invAlerts', 'invImages', 'catalog']) {
+          if (legacy.objectStoreNames.contains(name)) legacy.deleteObjectStore(name);
+        }
+        const kv = transaction.objectStore('kv');
+        for (const key of LEGACY_KV_KEYS) void kv.delete(key);
       }
     },
     blocking() {
@@ -164,6 +158,9 @@ export class Repository {
   }
   async deleteFile(filename: string): Promise<void> {
     await this.db.delete('files', filename);
+  }
+  listFiles(): Promise<FileRecord[]> {
+    return this.db.getAll('files');
   }
   countFiles(): Promise<number> {
     return this.db.count('files');
