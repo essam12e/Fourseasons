@@ -36,6 +36,14 @@ const waJs = resolve(root, 'node_modules/@wppconnect/wa-js/dist/wppconnect-wa.js
 await copyFile(waJs, resolve(dist, 'vendor/wppconnect-wa.js'));
 await copyFile(resolve(root, 'node_modules/@wppconnect/wa-js/LICENSE'), resolve(dist, 'vendor/WA-JS-LICENSE.txt')).catch(() => undefined);
 
+// Local image search: MediaPipe Tasks Vision WebAssembly runtime + MobileNetV3 embedder model.
+await mkdir(resolve(dist, 'vendor/mediapipe/wasm'), { recursive: true });
+for (const f of ['vision_wasm_internal.js', 'vision_wasm_internal.wasm']) {
+  await copyFile(resolve(root, 'node_modules/@mediapipe/tasks-vision/wasm', f), resolve(dist, 'vendor/mediapipe/wasm', f));
+}
+await mkdir(resolve(dist, 'models'), { recursive: true });
+await copyFile(resolve(root, 'models/mobilenet_v3_large_embedder.tflite'), resolve(dist, 'models/mobilenet_v3_large_embedder.tflite'));
+
 const manifest = JSON.parse(await readFile(resolve(root, 'manifest.json'), 'utf8'));
 const pkg = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'));
 manifest.version = pkg.version;
@@ -49,6 +57,8 @@ const refs = [
   ...manifest.content_scripts.flatMap((c) => c.js),
   'src/background/offscreen.html',
   'src/dashboard/index.html',
+  'vendor/mediapipe/wasm/vision_wasm_internal.wasm',
+  'models/mobilenet_v3_large_embedder.tflite',
 ];
 for (const ref of refs) await stat(resolve(dist, ref));
 console.log(`✓ Extension built in ${dist}`);

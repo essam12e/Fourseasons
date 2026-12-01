@@ -124,6 +124,11 @@ export async function tryGetFile(dir: DirectoryHandleLike, name: string): Promis
   }
 }
 
+export async function readFileBytes(dir: DirectoryHandleLike, name: string): Promise<Uint8Array | null> {
+  const fh = await tryGetFile(dir, name);
+  return fh ? new Uint8Array(await (await fh.getFile()).arrayBuffer()) : null;
+}
+
 export interface ExistingSkuFile {
   filename: string;
   size: number;

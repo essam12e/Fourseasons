@@ -6,8 +6,9 @@ import { getRepo, useFolder } from '../hooks/useFolder';
 import { Badge, Icon, LogList, Logo, StatsGrid, folderTone, formatTime, monitoringTone, waTone } from '../components/ui';
 import { listImageFiles, tryGetFile, type DirectoryHandleLike, type FolderEntry } from '../storage/filesystem/folder';
 import { extractSku } from '../engines/sku-parser';
+import { InventoryAlertsPanel, InventoryPanel } from './Inventory';
 
-type Tab = 'activity' | 'review' | 'conflicts' | 'failed' | 'folder' | 'settings';
+type Tab = 'activity' | 'inventory' | 'invAlerts' | 'review' | 'conflicts' | 'failed' | 'folder' | 'settings';
 type T = (key: string, params?: Record<string, string | number>) => string;
 
 export function Dashboard() {
@@ -278,6 +279,8 @@ export function Dashboard() {
           {(
             [
               ['activity', 0],
+              ['inventory', state.inventory?.needName ?? 0],
+              ['invAlerts', state.inventory?.openAlerts ?? 0],
               ['review', state.stats.missingSku],
               ['conflicts', state.stats.conflicts],
               ['failed', state.stats.failed],
@@ -309,6 +312,8 @@ export function Dashboard() {
             <LogList logs={logs} t={t} />
           </>
         )}
+        {tab === 'inventory' && <InventoryPanel state={state} t={t} run={run} act={act} lang={settings.language} />}
+        {tab === 'invAlerts' && <InventoryAlertsPanel state={state} t={t} run={run} act={act} />}
         {tab === 'review' && <ReviewPanel t={t} refreshKey={statsKey} act={act} run={run} />}
         {tab === 'conflicts' && <ConflictsPanel t={t} refreshKey={statsKey} act={act} run={run} dir={folder.handle} />}
         {tab === 'failed' && <FailedPanel t={t} refreshKey={statsKey} act={act} run={run} />}

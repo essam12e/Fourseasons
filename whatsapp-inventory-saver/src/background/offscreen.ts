@@ -10,6 +10,8 @@ import { PORT_NAME, type PortToEngine } from '../whatsapp/protocol';
 import { DEFAULT_SETTINGS, type Settings } from '../types';
 import { errorMessage } from '../utils/logger';
 import { Engine, KV_DIR_HANDLE } from './engine';
+import { MediaPipeEmbedder, makeThumbnail } from '../inventory/browser-media';
+import { KV_INV_IMPORT } from '../storage/database/keys';
 import { UI_PORT_NAME, type RuntimeMessage, type UiCommand, type UiPortMessage, type UiResponse } from './messages';
 
 const uiPorts = new Set<chrome.runtime.Port>();
@@ -34,64 +36,71 @@ async function getSettings(): Promise<Settings> {
   return DEFAULT_SETTINGS;
 }
 
-async function main(): Promise<void> {
+/**
+ * Listeners are registered synchronously at load time (before any await) so no
+ * message sent right after the document is created can be lost; every handler
+ * waits for the engine to finish booting.
+ */
+const booted: Promise<{ engine: Engine; repo: Repository }> = (async () => {
   const repo = new Repository(await openDatabase());
   const engine = new Engine({
     repo,
     loadDirectory: async () => (await repo.getKv<DirectoryHandleLike>(KV_DIR_HANDLE)) ?? null,
     emit: (m) => (m.kind === 'engine.state' ? toUi({ kind: 'state', state: m.state }) : toUi({ kind: 'log', entry: m.entry })),
+    embedder: new MediaPipeEmbedder(chrome.runtime.getURL('vendor/mediapipe/wasm'), chrome.runtime.getURL('models/mobilenet_v3_large_embedder.tflite')),
+    thumbnail: (bytes) => makeThumbnail(bytes, 320),
   });
+  await engine.boot(await getSettings());
+  return { engine, repo };
+})();
 
-  const ready = engine.boot(await getSettings());
-
-  chrome.runtime.onConnect.addListener((port) => {
-    if (port.name === UI_PORT_NAME) {
-      uiPorts.add(port);
-      port.onDisconnect.addListener(() => uiPorts.delete(port));
-      void ready.then(async () => {
-        port.postMessage({ kind: 'state', state: engine.getState() } satisfies UiPortMessage);
-        port.postMessage({ kind: 'logs', entries: await repo.recentLogs(200) } satisfies UiPortMessage);
-      });
-      return;
-    }
-    if (port.name !== PORT_NAME) return;
-    // A WhatsApp tab.
-    let bridge: PortBridge | null = null;
-    const onFirst = (msg: PortToEngine) => {
-      if (msg.t !== 'hello') return;
-      port.onMessage.removeListener(onFirst);
-      void ready.then(() => {
-        bridge = new PortBridge(
-          port,
-          (event) => void engine.onBridgeEvent(bridge!, event),
-          () => engine.detachBridge(bridge!),
-        );
-        if (!engine.attachBridge(bridge)) {
-          bridge.send({ t: 'reject', reason: 'duplicate-tab' });
-          setTimeout(() => bridge?.disconnect(), 100);
-          return;
-        }
-        bridge.send({ t: 'accepted' });
-      });
-    };
-    port.onMessage.addListener(onFirst);
-  });
-
-  chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse) => {
-    if (msg?.kind === 'settings.changed') {
-      void ready.then(() => engine.onSettingsChanged(msg.settings));
-      return false;
-    }
-    if (msg?.kind !== 'ui.command') return false;
-    ready
-      .then(() => handleCommand(engine, repo, msg.command))
-      .then(
-        (data) => sendResponse({ ok: true, data } satisfies UiResponse),
-        (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) } satisfies UiResponse),
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === UI_PORT_NAME) {
+    uiPorts.add(port);
+    port.onDisconnect.addListener(() => uiPorts.delete(port));
+    void booted.then(async ({ engine, repo }) => {
+      port.postMessage({ kind: 'state', state: engine.getState() } satisfies UiPortMessage);
+      port.postMessage({ kind: 'logs', entries: await repo.recentLogs(200) } satisfies UiPortMessage);
+    });
+    return;
+  }
+  if (port.name !== PORT_NAME) return;
+  // A WhatsApp tab.
+  let bridge: PortBridge | null = null;
+  const onFirst = (msg: PortToEngine) => {
+    if (msg.t !== 'hello') return;
+    port.onMessage.removeListener(onFirst);
+    void booted.then(({ engine }) => {
+      bridge = new PortBridge(
+        port,
+        (event) => void engine.onBridgeEvent(bridge!, event),
+        () => engine.detachBridge(bridge!),
       );
-    return true;
-  });
-}
+      if (!engine.attachBridge(bridge)) {
+        bridge.send({ t: 'reject', reason: 'duplicate-tab' });
+        setTimeout(() => bridge?.disconnect(), 100);
+        return;
+      }
+      bridge.send({ t: 'accepted' });
+    });
+  };
+  port.onMessage.addListener(onFirst);
+});
+
+chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse) => {
+  if (msg?.kind === 'settings.changed') {
+    void booted.then(({ engine }) => engine.onSettingsChanged(msg.settings));
+    return false;
+  }
+  if (msg?.kind !== 'ui.command') return false;
+  booted
+    .then(({ engine, repo }) => handleCommand(engine, repo, msg.command))
+    .then(
+      (data) => sendResponse({ ok: true, data } satisfies UiResponse),
+      (e: unknown) => sendResponse({ ok: false, error: errorMessage(e) } satisfies UiResponse),
+    );
+  return true;
+});
 
 async function handleCommand(engine: Engine, repo: Repository, c: UiCommand): Promise<unknown> {
   switch (c.type) {
@@ -129,7 +138,29 @@ async function handleCommand(engine: Engine, repo: Repository, c: UiCommand): Pr
       return engine.listChats();
     case 'clearLogs':
       return repo.clearLogs();
+    case 'invImport': {
+      const bytes = await repo.getKv<ArrayBuffer>(KV_INV_IMPORT);
+      if (!bytes) throw new Error('import_missing');
+      const res = await engine.inventory.importWorkbook(new Uint8Array(bytes), c.fileName);
+      await repo.deleteKv(KV_INV_IMPORT);
+      return res;
+    }
+    case 'invCreate':
+      return engine.inventory.createNewWorkbook(c.fileName);
+    case 'invUpdateRow':
+      return engine.inventory.updateRow(c.id, c.patch);
+    case 'invAddRow':
+      return engine.inventory.addRow(c.row);
+    case 'invDeleteRow':
+      return engine.inventory.deleteRow(c.id);
+    case 'invResolveAlert':
+      return engine.inventory.resolveAlert(c.id, c.action);
+    case 'invExport':
+      return engine.inventory.exportNow();
+    case 'auditStart':
+      return engine.startAudit();
+    case 'auditStop':
+      return engine.stopAudit();
   }
 }
 
-void main();

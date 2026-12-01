@@ -3,7 +3,7 @@
  * document). Wraps a chrome.runtime.Port with request/response, timeouts and
  * chunked binary transfer.
  */
-import type { ChatInfo, ScrollSettings } from '../types';
+import type { ChatInfo, ScrollSettings, WaMessage } from '../types';
 import type { ObserverConfig } from '../engines/message-observer';
 import type { MediaSource } from '../engines/media-downloader';
 import { base64ToBytes } from '../utils/bytes';
@@ -13,7 +13,10 @@ export interface WhatsAppBridge extends MediaSource {
   readonly id: string;
   listChats(): Promise<ChatInfo[]>;
   getActiveChat(): Promise<ChatInfo | null>;
-  fetchMessages(chatId: string, opts: { before?: string; count: number }): Promise<FetchResult>;
+  /** `before` is the anchor id; with direction 'after' messages NEWER than the anchor are returned. */
+  fetchMessages(chatId: string, opts: { before?: string; count: number; direction?: 'before' | 'after' }): Promise<FetchResult>;
+  /** First message visible at the top of the open chat (start point of the audit). */
+  topVisibleMessage(chatId: string): Promise<WaMessage | null>;
   scrollOlder(chatId: string, reset: boolean, settings: ScrollSettings): Promise<ScrollResult>;
   scrollFinish(): Promise<void>;
   setObserver(config: ObserverConfig): Promise<void>;
@@ -137,8 +140,11 @@ export class PortBridge implements WhatsAppBridge {
   getActiveChat(): Promise<ChatInfo | null> {
     return this.request({ cmd: 'getActiveChat' });
   }
-  fetchMessages(chatId: string, opts: { before?: string; count: number }): Promise<FetchResult> {
-    return this.request({ cmd: 'fetchMessages', chatId, before: opts.before, count: opts.count }, 60_000);
+  fetchMessages(chatId: string, opts: { before?: string; count: number; direction?: 'before' | 'after' }): Promise<FetchResult> {
+    return this.request({ cmd: 'fetchMessages', chatId, before: opts.before, count: opts.count, direction: opts.direction }, 60_000);
+  }
+  topVisibleMessage(chatId: string): Promise<WaMessage | null> {
+    return this.request({ cmd: 'topVisibleMessage', chatId });
   }
   scrollOlder(chatId: string, reset: boolean, settings: ScrollSettings): Promise<ScrollResult> {
     return this.request({ cmd: 'scrollOlder', chatId, reset, settings }, 120_000);

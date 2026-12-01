@@ -22,7 +22,12 @@ export interface Harness {
 }
 
 /** Boot an engine on a (possibly existing) database – a "browser start". */
-export async function bootEngine(dbName: string, dir: MemoryDirectory | null, settings: Partial<Settings> = {}): Promise<Harness> {
+export async function bootEngine(
+  dbName: string,
+  dir: MemoryDirectory | null,
+  settings: Partial<Settings> = {},
+  extra: Partial<import('../../src/background/engine').EngineEnv> = {},
+): Promise<Harness> {
   const repo = new Repository(await openDatabase(dbName));
   const events: EngineBroadcast[] = [];
   const engine = new Engine({
@@ -32,6 +37,8 @@ export async function bootEngine(dbName: string, dir: MemoryDirectory | null, se
     downloadRetryBaseMs: 1,
     taskRetryBaseMs: 5,
     historyPageSize: 10,
+    exportDelayMs: 5,
+    ...extra,
   });
   await engine.boot({ ...TEST_SETTINGS, ...settings });
   return {
@@ -50,6 +57,7 @@ export async function shutdown(h: Harness, bridge?: FakeBridge): Promise<void> {
   }
   h.engine.queue.pause('stopped');
   await h.engine.queue.onIdle();
+  await h.engine.inventory.dispose();
   h.repo.db.close();
 }
 

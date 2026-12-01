@@ -40,6 +40,9 @@ import type { ObserverConfig } from '../engines/message-observer';
 import type { WhatsAppBridge } from '../whatsapp/bridge-client';
 import type { PageEvent } from '../whatsapp/protocol';
 import { KeyedMutex, SingleFlight } from '../utils/mutex';
+import { InventoryManager, type Thumbnailer } from '../inventory/manager';
+import type { Embedder } from '../inventory/image-search';
+import { readFileBytes } from '../storage/filesystem/folder';
 import { backoffDelay } from '../utils/backoff';
 import { createLogger, errorMessage } from '../utils/logger';
 
@@ -61,6 +64,12 @@ export interface EngineEnv {
   taskRetryBaseMs?: number;
   /** Page size of history fetches (WA-JS). */
   historyPageSize?: number;
+  /** Local image search (MediaPipe in the offscreen document; fake in tests). */
+  embedder?: Embedder | null;
+  /** JPEG thumbnail maker for the Excel file (OffscreenCanvas in the browser). */
+  thumbnail?: Thumbnailer;
+  /** Debounce before the Excel file is rewritten after a change. */
+  exportDelayMs?: number;
 }
 
 interface ScanJob {
@@ -84,6 +93,8 @@ export class Engine {
   private readonly sleep: (ms: number) => Promise<void>;
 
   readonly state: EngineState;
+  readonly inventory: InventoryManager;
+  private auditStop = false;
 
   constructor(private readonly env: EngineEnv) {
     this.repo = env.repo;
@@ -105,6 +116,16 @@ export class Engine {
       scan: { status: 'idle', stats: { ...EMPTY_SCAN_STATS } },
       settings: this.settings,
     };
+    this.inventory = new InventoryManager({
+      repo: this.repo,
+      getDirectory: () => (this.state.folder.status === 'granted' ? this.dir : null),
+      embedder: env.embedder ?? null,
+      thumbnail: env.thumbnail ?? (async () => null),
+      log: (level, code, params) => this.addLog(level, code, params),
+      onChange: () => this.scheduleState(),
+      now: this.now,
+      exportDelayMs: env.exportDelayMs,
+    });
   }
 
   // ===================================================================
@@ -124,6 +145,7 @@ export class Engine {
     for (const t of await this.repo.getTasksByStatus('pending')) {
       this.queue.enqueue(t.msgId, t.timestamp, t.order ?? 0, t.nextAttemptAt ?? 0);
     }
+    await this.inventory.init();
     await this.reparseReviewQueue();
     const lastJob = await this.repo.getKv<ScanJob>(KV_SCAN_JOB);
     if (lastJob?.active) this.state.scan.status = 'paused';
@@ -446,9 +468,37 @@ export class Engine {
       if (task) await this.handleTaskError(task, e);
     } finally {
       if (task) {
+        await this.countIntoInventory(msgId);
         await advanceCheckpoint(this.repo, task.chatId).catch(() => undefined);
         await this.refreshStats();
       }
+    }
+  }
+
+  /** Count a settled image message (saved / duplicate / conflict) into the Excel ledger. */
+  private async countIntoInventory(msgId: string, captionOverride?: string): Promise<string | null> {
+    try {
+      const t = await this.repo.getTask(msgId);
+      if (!t?.sku || !['completed', 'duplicate', 'conflict'].includes(t.status)) return null;
+      const dir = this.dir;
+      return await this.inventory.applyMessage({
+        msgId: t.msgId,
+        chatId: t.chatId,
+        caption: captionOverride ?? t.caption,
+        ts: t.timestamp,
+        sku: t.sku,
+        hash: t.hash ?? t.mediaHash,
+        loadImage: async () => {
+          if (t.status === 'conflict') {
+            const c = await this.repo.getConflict(t.msgId);
+            return c ? new Uint8Array(c.bytes) : null;
+          }
+          return dir && t.filename ? readFileBytes(dir, t.filename) : null;
+        },
+      });
+    } catch (e) {
+      await this.addLog('error', 'inv.error', { error: errorMessage(e) });
+      return null;
     }
   }
 
@@ -727,6 +777,96 @@ export class Engine {
     return true;
   }
 
+  // ===================================================================
+  // Audit ("مراجعة"): walk the open chat from the first visible message to
+  // the newest one and make sure every image message is in the Excel ledger.
+  // ===================================================================
+  async startAudit(): Promise<boolean> {
+    if (this.jobs.isRunning('audit')) return false;
+    const bridge = this.bridge;
+    const chat = this.state.wa.activeChat;
+    const audit = this.inventory.audit;
+    const problem = !bridge?.isAlive() || this.state.wa.state !== 'connected' ? 'whatsapp_not_connected' : !chat ? 'no_open_chat' : this.state.monitoring !== 'running' ? 'monitoring_not_running' : null;
+    if (problem || !bridge || !chat) {
+      Object.assign(audit, { status: 'error', error: problem ?? 'whatsapp_not_connected' });
+      this.scheduleState();
+      return false;
+    }
+    Object.assign(audit, { status: 'running', chatName: chat.name, checked: 0, images: 0, alreadyRecorded: 0, added: 0, alerts: 0, error: undefined });
+    this.auditStop = false;
+    this.scheduleState();
+    void this.jobs.run('audit', async () => {
+      try {
+        const first = await bridge.topVisibleMessage(chat.id);
+        if (!first) throw new Error('no_visible_message');
+        await this.addLog('info', 'inv.auditStarted', { chat: chat.name });
+        await this.auditMessages([first]);
+        let anchor = first.id;
+        const pageSize = this.env.historyPageSize ?? 50;
+        for (let guard = 0; guard < 100_000 && !this.auditStop; guard++) {
+          const res = await bridge.fetchMessages(chat.id, { before: anchor, count: pageSize, direction: 'after' });
+          if (!res.supported) throw new Error('audit_needs_wajs');
+          const page = res.messages.filter((m) => m.id !== anchor);
+          if (!page.length) break;
+          await this.auditMessages(page);
+          anchor = [...page].sort((a, b) => a.timestamp - b.timestamp || (a.order ?? 0) - (b.order ?? 0)).at(-1)!.id;
+          this.scheduleState();
+          await this.sleep(this.settings.scroll.delayMs / 3);
+        }
+        audit.status = this.auditStop ? 'stopped' : 'done';
+        await this.addLog('success', 'inv.auditDone', { checked: audit.checked, added: audit.added, ok: audit.alreadyRecorded, alerts: audit.alerts });
+      } catch (e) {
+        Object.assign(audit, { status: 'error', error: errorMessage(e) });
+        await this.addLog('error', 'inv.auditError', { error: errorMessage(e) });
+      } finally {
+        this.scheduleState();
+      }
+    });
+    return true;
+  }
+
+  stopAudit(): void {
+    this.auditStop = true;
+  }
+
+  private async auditMessages(messages: WaMessage[]): Promise<void> {
+    const audit = this.inventory.audit;
+    const sorted = [...messages].sort((a, b) => a.timestamp - b.timestamp || (a.order ?? 0) - (b.order ?? 0));
+    for (const m of sorted) {
+      if (this.auditStop) return;
+      audit.checked++;
+      if (!m.isImage) continue;
+      audit.images++;
+      const task = await this.repo.getTask(m.id);
+      if (!task) {
+        // Never seen: record it like any new message (download → save → Excel).
+        const r = await this.createTask(m, 'history');
+        if (r === 'review') audit.alerts++;
+        else audit.added++;
+        continue;
+      }
+      if (task.status === 'failed') {
+        await this.retry(task.msgId);
+        audit.added++;
+        continue;
+      }
+      if (task.status === 'review' || task.status === 'dismissed') {
+        if (task.status === 'review') audit.alerts++;
+        continue;
+      }
+      if (!['completed', 'duplicate', 'conflict'].includes(task.status)) {
+        audit.added++; // still in the queue – will be counted when saved
+        continue;
+      }
+      // Check against the CURRENT caption so edited messages are detected.
+      const outcome = await this.countIntoInventory(m.id, m.caption || task.caption);
+      if (outcome === 'already') audit.alreadyRecorded++;
+      else if (outcome === 'alert' || outcome === null) audit.alerts++;
+      else audit.added++;
+    }
+    await this.refreshStats();
+  }
+
   pauseScan(): void {
     this.scanControl.paused = true;
     this.state.scan.status = 'paused';
@@ -905,6 +1045,7 @@ export class Engine {
 
   getState(): EngineState {
     this.state.pauseReasons = this.queue.pauseReasons;
+    this.state.inventory = this.inventory.state();
     return structuredClone(this.state);
   }
 

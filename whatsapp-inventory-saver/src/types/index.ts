@@ -234,6 +234,7 @@ export interface Stats {
 
 export interface EngineState {
   bootedAt: number;
+  inventory?: import('../inventory/types').InventoryState;
   monitoring: MonitoringState;
   pauseReasons: PauseReason[];
   wa: {

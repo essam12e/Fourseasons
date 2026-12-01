@@ -11,7 +11,8 @@
 // WA-JS cannot hook this fake page, so this exercises the documented DOM
 // fallback adapter. The WA-JS path can only be verified against a real,
 // logged-in WhatsApp Web session.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -186,6 +187,69 @@ try {
   st = await engineState(dash);
   assert(st.stats.saved === 4 && st.stats.missingSku === 1, `stats: saved=${st.stats.saved} missingSku=${st.stats.missingSku}`);
 
+  // ---------- Inventory (Excel) ----------
+  const fixture = readFileSync(resolve(root, 'tests/fixtures/inventory-template.xlsx')).toString('base64');
+  const imp = await dash.evaluate(async (b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const db = await new Promise((r) => {
+      const q = indexedDB.open('whatsapp-inventory-saver');
+      q.onsuccess = () => r(q.result);
+    });
+    await new Promise((r) => {
+      const tx = db.transaction('kv', 'readwrite');
+      tx.objectStore('kv').put(bytes.buffer, 'inv.importBytes');
+      tx.oncomplete = r;
+    });
+    return chrome.runtime.sendMessage({ kind: 'ui.command', command: { type: 'invImport', fileName: 'جرد الاختبار.xlsx' } });
+  }, fixture);
+  assert(imp.ok && imp.data.rows === 6, `Excel imported (${JSON.stringify(imp.data ?? imp.error)})`);
+  st = await waitUntil(async () => {
+    const s = await engineState(dash);
+    return s.inventory.imageSearch === 'ready' ? s : null;
+  }, 60_000, 'image search ready');
+  assert(st.inventory.catalogSize === 6, `MediaPipe image search ready in the extension (catalogue ${st.inventory.catalogSize})`);
+  assert(st.inventory.rows === 10, `ledger keeps the 4 earlier WhatsApp rows next to the 6 imported rows (${st.inventory.rows})`);
+  await wa.evaluate(() => window.addRow('رقم الصنف 186-3 العدد 6', 40));
+  await wa.evaluate(() => window.addRow('رقم الصنف 7392-205-2 العدد 5', 41));
+  await wa.evaluate(() => window.addRow('رقم الصنف 7392-205-2 العدد 8', 42));
+  const xlsx = await waitUntil(async () => {
+    const s = await engineState(dash);
+    if (s.inventory.rows < 12 || s.stats.pending > 0 || s.inventory.exporting) return null;
+    await dash.evaluate(() => chrome.runtime.sendMessage({ kind: 'ui.command', command: { type: 'invExport' } }));
+    return dash.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle('inventory');
+      try {
+        const f = await (await dir.getFileHandle('جرد الاختبار.xlsx')).getFile();
+        const b = new Uint8Array(await f.arrayBuffer());
+        let s = '';
+        for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+        return btoa(s);
+      } catch {
+        return null;
+      }
+    });
+  }, 60_000, 'excel written');
+  const xlsxPath = join(shots, 'inventory-e2e.xlsx');
+  writeFileSync(xlsxPath, Buffer.from(xlsx, 'base64'));
+  const check = JSON.parse(
+    execFileSync('python3', ['-I', '-c', `
+import json, sys, openpyxl, zipfile, re
+wb = openpyxl.load_workbook(sys.argv[1]); ws = wb.active
+rows = {str(ws.cell(r,3).value).strip(): [ws.cell(r,4).value, ws.cell(r,6).value, r] for r in range(4, ws.max_row+1) if ws.cell(r,3).value is not None}
+z = zipfile.ZipFile(sys.argv[1]); d = [n for n in z.namelist() if n.startswith('xl/drawings/drawing') and n.endswith('.xml')][0]
+pics = len(re.findall(r'<(?:xdr:)?pic>', z.read(d).decode()))
+print(json.dumps({'rows': rows, 'pics': pics, 'rtl': ws.sheet_view.rightToLeft, 'merged': len(ws.merged_cells.ranges)}))
+`, xlsxPath]).toString(),
+  );
+  log('excel rows', JSON.stringify(check.rows));
+  assert(check.rows['186-3']?.[0] === 'مطارة ماء' && check.rows['186-3']?.[1] === 6, 'new SKU 186-3 written with the name found from its SKU family');
+  assert(check.rows['7392-205-2']?.[1] === 13, 'same SKU in two messages merged into one row: 5 + 8 = 13');
+  assert(check.rows['8122']?.[0] === 'درع تكريم كرة قدم' && check.rows['8122']?.[1] === 6, 'existing rows untouched');
+  assert(check.pics >= 6 + 4 && check.rtl && check.merged === 3, `file valid in openpyxl: ${check.pics} pictures, RTL, merges kept`);
+  execFileSync('timeout', ['120', 'soffice', '--headless', '--convert-to', 'csv', '--outdir', shots, xlsxPath], { stdio: 'ignore' });
+  assert(readFileSync(join(shots, 'inventory-e2e.csv'), 'utf8').includes('7392-205-2'), 'file opens in LibreOffice');
+
   // Historical scan of the open chat (DOM smart scroll fallback) finds the older image.
   await dash.evaluate(() => chrome.runtime.sendMessage({ kind: 'ui.command', command: { type: 'scanStart', continue: false } }));
   st = await waitUntil(async () => {
@@ -201,6 +265,13 @@ try {
   await dash.reload();
   await dash.waitForSelector('text=تم الحفظ بنجاح', { timeout: 10_000 });
   await dash.screenshot({ path: join(shots, 'dashboard-ar.png'), fullPage: true });
+  await dash.click('text=جدول الجرد (Excel)');
+  await dash.waitForSelector('table.inv-table');
+  await dash.waitForTimeout(800);
+  await dash.screenshot({ path: join(shots, 'inventory-ar.png'), fullPage: true });
+  await dash.click('text=تنبيهات الجرد');
+  await dash.waitForTimeout(500);
+  await dash.screenshot({ path: join(shots, 'inventory-alerts-ar.png'), fullPage: true });
   const popup = await ctx.newPage();
   await popup.setViewportSize({ width: 390, height: 620 });
   await popup.goto(`chrome-extension://${extId}/src/popup/index.html`);
@@ -218,7 +289,7 @@ try {
     return s.folder.status === 'granted' ? s : null;
   }, 15_000, 'folder after restart');
   assert(st.monitoring === 'running', 'monitoring state restored after restart');
-  assert(st.stats.saved === 5, `progress kept after restart (saved=${st.stats.saved})`);
+  assert(st.stats.saved === 7 && st.inventory.rows === 13, `progress kept after restart (saved=${st.stats.saved}, inventory rows=${st.inventory.rows})`);
   const wa2 = await ctx.newPage();
   await wa2.goto('https://web.whatsapp.com/');
   await wa2.waitForFunction(() => document.title === 'WhatsApp ready');
@@ -231,7 +302,7 @@ try {
   const final = await opfsFiles(dash2);
   st = await engineState(dash2);
   assert(
-    JSON.stringify(Object.keys(final).sort()) === JSON.stringify(['150.jpg', '179.jpg', '180.jpg', '181.jpg', '182.jpg', '183.jpg']),
+    JSON.stringify(Object.keys(final).sort()) === JSON.stringify(['150.jpg', '179.jpg', '180.jpg', '181.jpg', '182.jpg', '183.jpg', '186-3.jpg', '7392-205-2.jpg', 'جرد الاختبار.xlsx']),
     `after restart: ${Object.keys(final).sort().join(', ')} (no "179 (1).jpg", no re-download)`,
   );
   log('final stats', JSON.stringify(st.stats));

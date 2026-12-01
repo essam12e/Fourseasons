@@ -101,9 +101,17 @@ export class WppAdapter {
     return chats.map(normalizeChat).filter((c): c is ChatInfo => !!c);
   }
 
-  async fetchMessages(chatId: string, before: string | undefined, count: number): Promise<WaMessage[]> {
-    const raw: unknown[] = await wpp().chat.getMessages(chatId, { count, direction: 'before', ...(before ? { id: before } : {}) });
+  async fetchMessages(chatId: string, before: string | undefined, count: number, direction: 'before' | 'after' = 'before'): Promise<WaMessage[]> {
+    const raw: unknown[] = await wpp().chat.getMessages(chatId, { count, direction, ...(before ? { id: before } : {}) });
     return raw.map(normalizeWppMessage).filter((m): m is WaMessage => !!m && m.chatId === chatId);
+  }
+
+  async getMessage(msgId: string): Promise<WaMessage | null> {
+    try {
+      return normalizeWppMessage(await wpp().chat.getMessageById(msgId));
+    } catch {
+      return null;
+    }
   }
 
   async downloadMedia(msgId: string): Promise<ArrayBuffer> {

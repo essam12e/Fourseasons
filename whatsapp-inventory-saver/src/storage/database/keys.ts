@@ -2,3 +2,5 @@
 export const KV_DIR_HANDLE = 'dirHandle';
 export const KV_MONITORING = 'monitoring';
 export const KV_SCAN_JOB = 'scanJob';
+export const KV_INV_IMPORT = 'inv.importBytes';
+export const KV_INV_BASE = 'inv.base';

@@ -413,6 +413,7 @@ describe('historical scan', () => {
     await h.engine.startHistoricalScan(false);
     await waitFor(() => h.engine.state.scan.status === 'done', 10_000, 'scan done');
     expect(h.engine.state.scan.stats.messagesScanned).toBe(30);
-    expect(h.logCodes()).toContain('log.scanDone');
+    // The status flips to "done" just before the log entry is persisted – wait for it.
+    await waitFor(() => h.logCodes().includes('log.scanDone'), 2000, 'scanDone log');
   });
 });

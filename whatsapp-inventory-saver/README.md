@@ -12,7 +12,7 @@ Everything runs locally. There are no servers, no AI, no analytics and no user a
 
 ## التثبيت (بالعربية)
 
-1. فك ضغط الملف `whatsapp-inventory-saver-v1.0.2.zip` في مجلد دائم على جهازك (لا تحذفه بعد التثبيت).
+1. فك ضغط الملف `whatsapp-inventory-saver-v1.1.0.zip` في مجلد دائم على جهازك (لا تحذفه بعد التثبيت).
 2. افتح Chrome واذهب إلى `chrome://extensions`.
 3. فعّل **وضع المطوّر (Developer mode)** من أعلى اليمين.
 4. اضغط **تحميل إضافة غير مضغوطة (Load unpacked)** واختر المجلد الذي فككته (المجلد الذي يحتوي `manifest.json`).
@@ -29,6 +29,49 @@ Everything runs locally. There are no servers, no AI, no analytics and no user a
 - إذا طلب Chrome إعادة منح إذن المجلد (يحدث أحيانًا بعد إعادة تشغيل المتصفح)، يظهر شريط أصفر فيه زر **إعادة منح إذن المجلد**. يكفي ضغطه مرة واحدة، ولا داعي لاختيار المجلد من جديد. أثناء ذلك يتوقف الحفظ مؤقتًا، ولا يُحفظ أي شيء في مجلد التنزيلات بدلًا منه.
 - الصور التي لا تحتوي تعليقاتها على رقم صنف واضح تظهر في تبويب **مراجعة يدوية**، ويمكنك هناك كتابة رقم الصنف وحفظها.
 - إذا وصلت صورة مختلفة لرقم صنف محفوظ مسبقًا، تظهر في تبويب **التعارضات** وتختار أنت بين الإبقاء على الصورة الحالية أو الاستبدال. لا يحدث استبدال تلقائي أبدًا.
+
+## ملف الجرد (Excel) — جديد في 1.1.0
+
+1. من تبويب **جدول الجرد (Excel)** اضغط **استيراد ملف Excel** واختر ملف الجرد الخاص بك، أو اضغط **إنشاء ملف جديد**.
+   - يتعرف البرنامج تلقائيًا على الأعمدة: التسلسل، الباركود، رقم الصنف، اسم الصنف، الوحدة، الجرد الفعلي، ملاحظات، الصور.
+   - صفوف الفواصل مثل «أعمال اليوم» يتخطاها البرنامج ولا يكتب فيها.
+2. يُحفظ الملف داخل مجلد الصور الذي اخترته، بنفس اسم ملفك. يتغير فيه فقط ما يلزم من خلايا وصور، ولا يُحذف أي شيء آخر.
+3. كل صورة تصل برقم صنف تُضاف إلى الجرد:
+   - **صنف جديد:** يُضاف في صف جديد بعد آخر صف مستخدم، مع الصورة في عمود «الصور». النص الزائد في الرسالة يوضع في «ملاحظات».
+   - **صنف موجود:** يُجمع العدد في نفس الصف ولا يُنشأ صف جديد. مثلًا رسالة فيها 5 ثم رسالة فيها 8 تعطي 13.
+   - **عدم التكرار:** كل رسالة تُحسب مرة واحدة فقط، حتى بعد إعادة تشغيل المتصفح أو إعادة المراجعة.
+   - **عدم التغيير:** إذا تغيّرت رسالة محسوبة سابقًا، أو كان القرار غير واضح، يظهر **تنبيه** ولا يتغير شيء حتى تقرر أنت. أمثلة على القرار غير الواضح: الصنف موجود في أكثر من صف، أو العدد في الملف يختلف عن العدد في الرسالة، أو نفس الصورة بنفس العدد في رسالة أخرى.
+4. **اسم الصنف (بالعربي فقط):** يبحث عنه البرنامج بالترتيب التالي:
+   - نفس رقم الصنف في الملف.
+   - أصناف مشابهة في الرقم، مثل `186-1` و`186-2` إلى `186-3`.
+   - **البحث بالصورة** محليًا. يستخدم MediaPipe Image Embedder من Google على جهازك بدون إنترنت، ويقارن الصورة بصور الأصناف الموجودة في ملفك وبالأصناف التي تسميها لاحقًا.
+   - الاسم الذي يأتي من البحث بالصورة يُكتب ويظهر معه تنبيه «اسم مقترح» حتى تؤكده.
+   - إذا لم يُعثر على اسم يبقى الحقل فارغًا، ويستمر العمل، ويظهر تنبيه لتكتب الاسم.
+5. **المراجعة:** افتح المحادثة وارجع إلى أول رسالة تريدها حتى تظهر أعلى الشاشة، ثم اضغط **مراجعة**. يمر البرنامج رسالة رسالة حتى آخر المحادثة:
+   - المسجّل يتخطاه.
+   - غير المسجّل يضيفه.
+   - أي اختلاف يظهر كتنبيه.
+6. إذا عدّلت الملف بنفسك في Excel، لا يكتب البرنامج فوقه. يظهر لك تنبيه تختار فيه بين **استيراد الملف المعدّل** أو **الاستبدال**.
+   - إذا كان الملف مفتوحًا في Excel، يعاد الحفظ تلقائيًا بعد إغلاقه.
+
+### حدود يجب معرفتها
+
+- **البحث بالصورة** يتعرف فقط على المنتجات التي تشبه صورة موجودة ومسمّاة في ملفك. المنتج الجديد كليًا لا يمكن معرفة اسمه بدون إنترنت، فيظهر تنبيه لتكتبه. بعد ذلك يتعلمه البرنامج.
+  - في اختبار على 133 صورة من ملف جرد حقيقي كانت 88% من الأسماء المقبولة صحيحة، لذلك يُطلب تأكيد كل اسم من هذا النوع.
+- **المراجعة** تحتاج وضع الربط WA-JS، أي الوضع العادي، وتحتاج أن تكون المراقبة شغالة.
+
+## Inventory workbook (Excel) — new in 1.1.0
+
+The extension keeps an inventory ledger. It imports the user's workbook and detects its columns. It writes changes back into the workbook with **minimal OOXML edits** using JSZip and xmldom, so formatting, merged cells, existing pictures and shapes are preserved byte-for-byte.
+
+- **Merging:** counts for the same SKU are added into one row.
+- **No double counting:** each message is counted at most once, tracked by message id.
+- **No silent changes:** edits, ambiguities and possible duplicates become user alerts.
+- **Product names** are Arabic only. They are resolved from the same SKU, then the SKU family, then on-device image search. Image search uses the MediaPipe Image Embedder with the bundled MobileNetV3 model on WebAssembly, so there is no network and no API. Names found by picture are flagged for confirmation.
+- **The workbook is never overwritten after external edits.**
+- **Audit:** walks the open chat forward from the first visible message.
+
+Third-party components: WA-JS (Apache-2.0), MediaPipe Tasks Vision and its model (Apache-2.0), JSZip (MIT/GPLv3 dual, used under MIT), @xmldom/xmldom (MIT).
 
 ---
 
@@ -116,7 +159,7 @@ web.whatsapp.com tab                                   extension
 
 ## Verification status
 
-- 109 unit and integration tests cover all 15 required scenarios. They use a simulated WhatsApp, an in-memory File System Access implementation and fake-indexeddb.
+- 155 unit and integration tests (including the inventory rules) cover all 15 required scenarios. They use a simulated WhatsApp, an in-memory File System Access implementation and fake-indexeddb.
 - The end-to-end test (`npm run test:e2e`) loads the built extension in real Chromium. It drives a local page that reproduces WhatsApp Web's DOM, then verifies:
   - `179.jpg`, `180.jpg`, `181.jpg` and `182.jpg` are written through the real File System Access API.
   - The DOM-mode historical scan works.

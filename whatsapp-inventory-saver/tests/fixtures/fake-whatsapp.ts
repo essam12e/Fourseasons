@@ -98,10 +98,21 @@ export class FakeBridge implements WhatsAppBridge {
   async getActiveChat(): Promise<ChatInfo | null> {
     return this.activeChatId ? this.wa.chats.get(this.activeChatId)!.info : null;
   }
-  async fetchMessages(chatId: string, opts: { before?: string; count: number }): Promise<FetchResult> {
+  /** Index of the message shown at the top of the open chat (audit start). */
+  topIndex = 0;
+  async topVisibleMessage(chatId: string): Promise<WaMessage | null> {
+    if (chatId !== this.activeChatId) return null;
+    const m = this.wa.chats.get(chatId)?.messages[this.topIndex];
+    return m ? { ...m } : null;
+  }
+  async fetchMessages(chatId: string, opts: { before?: string; count: number; direction?: 'before' | 'after' }): Promise<FetchResult> {
     this.ensureAlive();
     if (!this.supportsHistory) return { messages: [], adapter: 'dom', supported: false };
     const all = this.wa.chats.get(chatId)?.messages ?? [];
+    if (opts.direction === 'after') {
+      const i = opts.before ? all.findIndex((m) => m.id === opts.before) : -1;
+      return { messages: all.slice(i + 1, i + 1 + opts.count).map((m) => ({ ...m })), adapter: 'wajs', supported: true };
+    }
     const available = all.filter((_, i) => i >= all.length - this.wa.historyLimit);
     const end = opts.before ? available.findIndex((m) => m.id === opts.before) : available.length;
     if (end < 0) return { messages: [], adapter: 'wajs', supported: true };

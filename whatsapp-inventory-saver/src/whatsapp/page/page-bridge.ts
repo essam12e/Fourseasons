@@ -124,8 +124,20 @@ function startBridge(): void {
         return true;
       case 'fetchMessages': {
         if (adapter !== 'wajs') return { messages: [], adapter, supported: false } satisfies FetchResult;
-        const messages = await wpp.fetchMessages(command.chatId, command.before, command.count);
+        const messages = await wpp.fetchMessages(command.chatId, command.before, command.count, command.direction ?? 'before');
         return { messages, adapter, supported: true } satisfies FetchResult;
+      }
+      case 'topVisibleMessage': {
+        if (!activeChat || activeChat.id !== command.chatId) return null;
+        const target = new DomScrollTarget();
+        const container = target.findContainer();
+        if (!container) return null;
+        const top = container.getBoundingClientRect().top;
+        const row = [...container.querySelectorAll('[data-id]')].find((r) => r.getBoundingClientRect().bottom > top + 4);
+        const id = row?.getAttribute('data-id');
+        if (!id) return null;
+        if (adapter === 'wajs') return (await wpp.getMessage(id)) ?? dom.parseRow(row!, 0);
+        return dom.parseRow(row!, 0);
       }
       case 'downloadMedia': {
         if (adapter === 'wajs') {

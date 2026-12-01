@@ -21,7 +21,8 @@ export type PageCommand =
   | { cmd: 'getStatus' }
   | { cmd: 'listChats' }
   | { cmd: 'getActiveChat' }
-  | { cmd: 'fetchMessages'; chatId: string; before?: string; count: number }
+  | { cmd: 'fetchMessages'; chatId: string; before?: string; count: number; direction?: 'before' | 'after' }
+  | { cmd: 'topVisibleMessage'; chatId: string }
   | { cmd: 'downloadMedia'; msgId: string }
   | { cmd: 'scrollOlder'; chatId: string; reset: boolean; settings: ScrollSettings }
   | { cmd: 'scrollFinish' }
