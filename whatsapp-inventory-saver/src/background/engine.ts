@@ -43,6 +43,7 @@ import type { WhatsAppBridge } from '../whatsapp/bridge-client';
 import type { PageEvent } from '../whatsapp/protocol';
 import { KeyedMutex, SingleFlight } from '../utils/mutex';
 import { InventoryManager, type Thumbnailer } from '../inventory/manager';
+import { BackupService } from './backup-service';
 import type { Embedder } from '../inventory/image-search';
 import { readFileBytes } from '../storage/filesystem/folder';
 import { backoffDelay } from '../utils/backoff';
@@ -72,6 +73,9 @@ export interface EngineEnv {
   thumbnail?: Thumbnailer;
   /** Debounce before the Excel file is rewritten after a change. */
   exportDelayMs?: number;
+  /** Debounce of automatic backups (ms). */
+  backupDelayMs?: number;
+  appVersion?: string;
 }
 
 interface ScanJob {
@@ -96,6 +100,7 @@ export class Engine {
 
   readonly state: EngineState;
   readonly inventory: InventoryManager;
+  readonly backup: BackupService;
   private auditStop = false;
 
   constructor(private readonly env: EngineEnv) {
@@ -124,9 +129,22 @@ export class Engine {
       embedder: env.embedder ?? null,
       thumbnail: env.thumbnail ?? (async () => null),
       log: (level, code, params) => this.addLog(level, code, params),
-      onChange: () => this.scheduleState(),
+      onChange: () => {
+        this.scheduleState();
+        this.backup?.schedule();
+      },
       now: this.now,
       exportDelayMs: env.exportDelayMs,
+    });
+    this.backup = new BackupService({
+      repo: this.repo,
+      getDirectory: () => (this.state.folder.status === 'granted' ? this.dir : null),
+      settings: () => this.settings,
+      appVersion: env.appVersion ?? 'dev',
+      now: this.now,
+      onChange: () => this.scheduleState(),
+      log: (level, code, params) => this.addLog(level, code, params),
+      delayMs: env.backupDelayMs,
     });
   }
 
@@ -148,6 +166,7 @@ export class Engine {
       this.queue.enqueue(t.msgId, t.timestamp, t.order ?? 0, t.nextAttemptAt ?? 0);
     }
     await this.inventory.init();
+    await this.backup.detect();
     await this.reparseReviewQueue();
     const lastJob = await this.repo.getKv<ScanJob>(KV_SCAN_JOB);
     if (lastJob?.active) this.state.scan.status = 'paused';
@@ -1080,6 +1099,7 @@ export class Engine {
         conflicts: c.conflict,
         pending: c.pending + c.downloading + c.writing,
       };
+      this.backup?.schedule();
     } catch (e) {
       log.error('stats failed', { error: errorMessage(e) });
     }
@@ -1101,6 +1121,7 @@ export class Engine {
   getState(): EngineState {
     this.state.pauseReasons = this.queue.pauseReasons;
     this.state.inventory = this.inventory.state();
+    this.state.backup = { ...this.backup.state };
     return structuredClone(this.state);
   }
 
@@ -1129,6 +1150,7 @@ export class Engine {
   /** Called after the user picked a folder or re-granted permission. */
   async folderChanged(): Promise<void> {
     await this.refreshFolder(false);
+    if (this.state.folder.status === 'granted') await this.backup.detect();
     // Re-check tasks that were interrupted while the folder was unavailable.
     if (this.state.folder.status === 'granted') {
       await reconcileInterrupted(this.repo, this.dir);

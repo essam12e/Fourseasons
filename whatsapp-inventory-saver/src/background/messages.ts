@@ -30,6 +30,10 @@ export type UiCommand =
   | { type: 'invBuildDownload' }
   | { type: 'auditStart' }
   | { type: 'auditStop' }
+  | { type: 'backupNow' }
+  | { type: 'backupRestore'; fromUpload: boolean }
+  | { type: 'backupDownload' }
+  | { type: 'backupDismiss' }
   | { type: 'clearLogs' };
 
 export type RuntimeMessage =

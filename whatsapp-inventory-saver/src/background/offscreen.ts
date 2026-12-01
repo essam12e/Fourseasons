@@ -11,6 +11,7 @@ import { DEFAULT_SETTINGS, type Settings } from '../types';
 import { errorMessage } from '../utils/logger';
 import { Engine, KV_DIR_HANDLE } from './engine';
 import { MediaPipeEmbedder, makeThumbnail } from '../inventory/browser-media';
+import { KV_BACKUP_DOWNLOAD, KV_BACKUP_UPLOAD } from '../storage/database/keys';
 import { KV_INV_DOWNLOAD, KV_INV_IMPORT } from '../storage/database/keys';
 import { UI_PORT_NAME, type RuntimeMessage, type UiCommand, type UiPortMessage, type UiResponse } from './messages';
 
@@ -49,6 +50,7 @@ const booted: Promise<{ engine: Engine; repo: Repository }> = (async () => {
     emit: (m) => (m.kind === 'engine.state' ? toUi({ kind: 'state', state: m.state }) : toUi({ kind: 'log', entry: m.entry })),
     embedder: new MediaPipeEmbedder(chrome.runtime.getURL('vendor/mediapipe/wasm'), chrome.runtime.getURL('models/mobilenet_v3_large_embedder.tflite')),
     thumbnail: (bytes) => makeThumbnail(bytes, 320),
+    appVersion: __APP_VERSION__, // offscreen documents have no chrome.runtime.getManifest()
   });
   await engine.boot(await getSettings());
   return { engine, repo };
@@ -166,6 +168,25 @@ async function handleCommand(engine: Engine, repo: Repository, c: UiCommand): Pr
       return engine.startAudit();
     case 'auditStop':
       return engine.stopAudit();
+    case 'backupNow':
+      return engine.backup.writeNow(true);
+    case 'backupDismiss':
+      return engine.backup.dismiss();
+    case 'backupDownload': {
+      const { bytes, info } = await engine.backup.build();
+      await repo.setKv(KV_BACKUP_DOWNLOAD, bytes.slice().buffer);
+      return info;
+    }
+    case 'backupRestore': {
+      engine.queue.pause('stopped');
+      const upload = c.fromUpload ? await repo.getKv<ArrayBuffer>(KV_BACKUP_UPLOAD) : undefined;
+      if (c.fromUpload && !upload) throw new Error('backup_not_found');
+      const res = await engine.backup.restore(upload);
+      await repo.deleteKv(KV_BACKUP_UPLOAD).catch(() => undefined);
+      // Restart the engine on the restored data (the WhatsApp tab and the dashboard reconnect by themselves).
+      setTimeout(() => location.reload(), 400);
+      return res;
+    }
   }
 }
 

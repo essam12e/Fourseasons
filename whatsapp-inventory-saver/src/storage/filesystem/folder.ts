@@ -34,6 +34,7 @@ export interface DirectoryHandleLike {
   readonly kind: 'directory';
   readonly name: string;
   getFileHandle(name: string, options?: { create?: boolean }): Promise<FileHandleLike>;
+  getDirectoryHandle?(name: string, options?: { create?: boolean }): Promise<DirectoryHandleLike>;
   removeEntry(name: string): Promise<void>;
   queryPermission?(descriptor: { mode: 'read' | 'readwrite' }): Promise<PermissionStateLike>;
   requestPermission?(descriptor: { mode: 'read' | 'readwrite' }): Promise<PermissionStateLike>;

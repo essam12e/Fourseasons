@@ -38,6 +38,7 @@ export async function bootEngine(
     taskRetryBaseMs: 5,
     historyPageSize: 10,
     exportDelayMs: 5,
+    backupDelayMs: 10,
     ...extra,
   });
   await engine.boot({ ...TEST_SETTINGS, ...settings });
@@ -58,6 +59,7 @@ export async function shutdown(h: Harness, bridge?: FakeBridge): Promise<void> {
   h.engine.queue.pause('stopped');
   await h.engine.queue.onIdle();
   await h.engine.inventory.dispose();
+  h.engine.backup.dispose();
   h.repo.db.close();
 }
 

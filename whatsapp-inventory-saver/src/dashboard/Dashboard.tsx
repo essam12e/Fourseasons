@@ -8,6 +8,7 @@ import { listImageFiles, tryGetFile, type DirectoryHandleLike, type FolderEntry 
 import { extractSku } from '../engines/sku-parser';
 import { extractQuantity } from '../inventory/caption';
 import { InventoryAlertsPanel, InventoryPanel } from './Inventory';
+import { BackupBanner, BackupSection } from './Backup';
 
 type Tab = 'activity' | 'inventory' | 'invAlerts' | 'review' | 'conflicts' | 'failed' | 'folder' | 'settings';
 type T = (key: string, params?: Record<string, string | number>) => string;
@@ -76,6 +77,7 @@ export function Dashboard() {
         </button>
       </header>
 
+      <BackupBanner state={state} t={t} run={run} act={act} />
       {fs.status === 'permission-required' && (
         <div className="banner warning">
           <span className="grow">{t('banner.folderPermission')}</span>
@@ -319,7 +321,15 @@ export function Dashboard() {
         {tab === 'conflicts' && <ConflictsPanel t={t} refreshKey={statsKey} act={act} run={run} dir={folder.handle} />}
         {tab === 'failed' && <FailedPanel t={t} refreshKey={statsKey} act={act} run={run} />}
         {tab === 'folder' && <FolderPanel t={t} refreshKey={statsKey} dir={fs.status === 'granted' ? folder.handle : null} />}
-        {tab === 'settings' && <SettingsPanel t={t} settings={settings} update={update} act={act} run={run} connected={wa.state === 'connected'} />}
+        {tab === 'settings' && (
+          <>
+            <SettingsPanel t={t} settings={settings} update={update} act={act} run={run} connected={wa.state === 'connected'} />
+            <div className="divider" />
+            <div className="form">
+              <BackupSection state={state} t={t} run={run} act={act} />
+            </div>
+          </>
+        )}
       </section>
 
       <p className="hint" style={{ textAlign: 'center', marginTop: 16 }}>

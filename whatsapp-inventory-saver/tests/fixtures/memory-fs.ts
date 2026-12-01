@@ -15,6 +15,7 @@ function domError(name: string, message: string): Error {
 export class MemoryDirectory implements DirectoryHandleLike {
   readonly kind = 'directory' as const;
   readonly files = new Map<string, Uint8Array>();
+  readonly dirs = new Map<string, MemoryDirectory>();
   permission: PermissionStateLike = 'granted';
   /** Grant returned by requestPermission (simulates the user clicking "Allow"). */
   grantOnRequest: PermissionStateLike = 'granted';
@@ -79,6 +80,18 @@ export class MemoryDirectory implements DirectoryHandleLike {
         };
       },
     };
+  }
+
+  async getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<MemoryDirectory> {
+    this.assertAccess();
+    let d = this.dirs.get(name);
+    if (!d) {
+      if (!options?.create) throw domError('NotFoundError', `${name} not found`);
+      d = new MemoryDirectory(name);
+      this.dirs.set(name, d);
+    }
+    d.permission = this.permission;
+    return d;
   }
 
   async removeEntry(name: string): Promise<void> {

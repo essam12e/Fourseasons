@@ -8,3 +8,5 @@ export const KV_INV_BASE = 'inv.base';
 export const KV_INV_ORIGINAL = 'inv.original';
 export const KV_INV_DOWNLOAD = 'inv.download';
 export const KV_WEB_SEARCH_IMAGE = 'inv.webSearchImage';
+export const KV_BACKUP_UPLOAD = 'backup.upload';
+export const KV_BACKUP_DOWNLOAD = 'backup.download';

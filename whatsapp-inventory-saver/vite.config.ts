@@ -1,6 +1,9 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+
+const pkg = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8')) as { version: string };
 
 /**
  * Extension pages (popup, dashboard, offscreen engine) + the module service
@@ -9,6 +12,7 @@ import { resolve } from 'node:path';
  */
 export default defineConfig({
   plugins: [react()],
+  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   base: '',
   build: {
     outDir: 'dist',

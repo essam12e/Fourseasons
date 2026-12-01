@@ -77,8 +77,8 @@ function log(...a) {
 }
 
 const lensUploads = [];
-async function launch() {
-  const ctx = await chromium.launchPersistentContext(profile, {
+async function launch(profileDir = profile) {
+  const ctx = await chromium.launchPersistentContext(profileDir, {
     headless: true,
     channel: 'chromium',
     args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
@@ -115,7 +115,7 @@ async function opfsFiles(page) {
     const root = await navigator.storage.getDirectory();
     const dir = await root.getDirectoryHandle('inventory', { create: true });
     const out = {};
-    for await (const [name, h] of dir.entries()) out[name] = (await h.getFile()).size;
+    for await (const [name, h] of dir.entries()) if (h.kind === 'file') out[name] = (await h.getFile()).size;
     return out;
   });
 }
@@ -124,6 +124,7 @@ async function engineState(page) {
   return page.evaluate(async () => {
     await chrome.runtime.sendMessage({ kind: 'sw.ensureEngine' });
     const r = await chrome.runtime.sendMessage({ kind: 'ui.command', command: { type: 'getState' } });
+    if (!r?.ok) throw new Error('engine error: ' + JSON.stringify(r));
     return r.data;
   });
 }
@@ -443,7 +444,66 @@ print('OK' if not bad and len(rows) else 'BAD ' + str(bad) + ' of ' + str(len(ro
     `after restart: ${Object.keys(final).sort().join(', ')} (no "179 (1).jpg", no re-download)`,
   );
   log('final stats', JSON.stringify(st.stats));
+
+  // ---------- backup: automatic copy in the folder + downloaded backup file ----------
+  const invBefore = await dash2.evaluate(async () => {
+    const db = await new Promise((res) => {
+      const q = indexedDB.open('whatsapp-inventory-saver');
+      q.onsuccess = () => res(q.result);
+    });
+    const rows = await new Promise((res) => {
+      const q = db.transaction('invRows').objectStore('invRows').getAll();
+      q.onsuccess = () => res(q.result);
+    });
+    return rows.map((r) => `${r.excelRow}|${r.sku}|${r.name}|${r.qty}`).sort().join(';');
+  });
+  await dash2.evaluate(() => chrome.runtime.sendMessage({ kind: 'ui.command', command: { type: 'backupNow' } }));
+  const inFolder = await dash2.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const dir = await (await root.getDirectoryHandle('inventory')).getDirectoryHandle('نسخ احتياطية - حافظ المخزون');
+    const names = [];
+    for await (const [n] of dir.entries()) names.push(n);
+    return names;
+  });
+  assert(inFolder.includes('آخر نسخة احتياطية.wisbackup') && inFolder.some((n) => n.startsWith('نسخة ')), `automatic backup written in the folder (${inFolder.join(', ')})`);
+  await dash2.click('text=الإعدادات');
+  const [bk] = await Promise.all([dash2.waitForEvent('download'), dash2.click('text=تنزيل نسخة احتياطية')]);
+  const bkPath = join(shots, 'backup.wisbackup');
+  await bk.saveAs(bkPath);
   await ctx.close();
+
+  // ---------- fresh install (new, empty Chrome profile) → restore from the backup file ----------
+  const profile2 = mkdtempSync(join(tmpdir(), 'wis-e2e-fresh-'));
+  ({ ctx, sw, extId } = await launch(profile2));
+  const dash3 = await ctx.newPage();
+  dash3.on('dialog', (d) => d.accept());
+  await dash3.goto(`chrome-extension://${extId}/src/dashboard/index.html`);
+  await dash3.waitForSelector('text=حافظ صور المخزون من واتساب');
+  st = await engineState(dash3);
+  assert(st.inventory.rows === 0 && st.stats.discovered === 0, 'fresh install starts empty');
+  await dash3.click('text=الإعدادات');
+  await dash3.setInputFiles('input[type=file][accept=".wisbackup,.zip"]', bkPath);
+  await dash3.waitForEvent('load', { timeout: 30_000 }); // page reloads after the restore
+  await dash3.waitForSelector('text=حافظ صور المخزون من واتساب');
+  st = await waitUntil(async () => {
+    const s = await engineState(dash3).catch(() => null);
+    return s && s.inventory.rows > 0 ? s : null;
+  }, 30_000, 'restored state');
+  const invAfter = await dash3.evaluate(async () => {
+    const db = await new Promise((res) => {
+      const q = indexedDB.open('whatsapp-inventory-saver');
+      q.onsuccess = () => res(q.result);
+    });
+    const rows = await new Promise((res) => {
+      const q = db.transaction('invRows').objectStore('invRows').getAll();
+      q.onsuccess = () => res(q.result);
+    });
+    return rows.map((r) => `${r.excelRow}|${r.sku}|${r.name}|${r.qty}`).sort().join(';');
+  });
+  assert(invAfter === invBefore, `inventory table restored identically (${st.inventory.rows} rows)`);
+  assert(st.stats.saved === 8 && st.monitoring === 'running' && st.inventory.configured, `processed messages, monitoring and Excel setup restored (saved=${st.stats.saved})`);
+  await ctx.close();
+  rmSync(profile2, { recursive: true, force: true });
 } catch (e) {
   failed = true;
   console.error(e);

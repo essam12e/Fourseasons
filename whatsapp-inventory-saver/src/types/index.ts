@@ -241,6 +241,7 @@ export interface Stats {
 export interface EngineState {
   bootedAt: number;
   inventory?: import('../inventory/types').InventoryState;
+  backup?: import('../background/backup-service').BackupState;
   monitoring: MonitoringState;
   pauseReasons: PauseReason[];
   wa: {
