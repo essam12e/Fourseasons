@@ -256,3 +256,9 @@ html[dir='ltr'] .inv-table tr.src-manual td:first-child { box-shadow: inset 4px 
 .btn.candidate { border-color: var(--brand); background: var(--brand-soft); color: var(--text); font-size: 14px; white-space: normal; text-align: start; }
 .btn.candidate:hover:not(:disabled) { background: var(--brand); color: #04170f; }
 .grow-input { flex: 1; min-width: 200px; }
+
+/* pictures centred in their table cell */
+.inv-table td:nth-child(2) { text-align: center; }
+.inv-table td:nth-child(2) .thumb-btn, .inv-table td:nth-child(2) .thumb { margin-inline: auto; }
+.inv-table th:nth-child(2) { text-align: center; }
+.qty-breakdown { display: block; text-align: center; margin-top: 3px; direction: ltr; }

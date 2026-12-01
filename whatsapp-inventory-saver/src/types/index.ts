@@ -101,6 +101,8 @@ export interface ImageTask {
   manualSku?: boolean;
   /** Count typed by the user in the review queue (caption had none). */
   manualQty?: number;
+  /** Monotonic ingestion sequence: keeps WhatsApp order for messages sent in the same second. */
+  ingestSeq?: number;
   skuFailure?: SkuFailureReason;
   /** SHA-256 hex of the downloaded bytes. */
   hash?: string;

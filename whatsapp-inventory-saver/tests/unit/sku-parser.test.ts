@@ -112,6 +112,18 @@ describe('SKUs with symbols, dots and letters are kept exactly as written', () =
     ['رقم الصنف #7392-205-2', '7392-205-2'],
   ])('%s → %s', (caption, expected) => expect(sku(caption)).toBe(expected));
 
+  it.each([
+    ['رقم الصنف 7095 -1 العدد 5', '7095-1'],
+    ['رقم الصنف 7095 - 2 العدد 5', '7095-2'],
+    ['رقم الصنف 7095- 3 العدد 5', '7095-3'],
+    ['رقم الصنف 7095-4 العدد 5', '7095-4'],
+    ['رقم الصنف ٧٠٩٥ - ١ العدد ٥', '7095-1'],
+  ])('joins a variant typed with spaces: %s → %s', (caption, expected) => expect(sku(caption)).toBe(expected));
+
+  it('still treats "179 - 180" as two SKUs (ambiguous)', () => {
+    expect(extractSku('SKU 179 - 180')).toMatchObject({ ok: false, reason: 'ambiguous' });
+  });
+
   it('still rejects two different SKUs', () => {
     expect(extractSku('رقم الصنف 7392-205 رقم الصنف 7394-120')).toMatchObject({ ok: false, reason: 'ambiguous' });
   });

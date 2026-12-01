@@ -359,3 +359,152 @@ describe('audit ("مراجعة")', () => {
     expect(rowsBySku(h, '6100')[0]!.qty).toBe(7);
   });
 });
+
+describe('Excel = exactly the table, in WhatsApp order (v1.2.1)', () => {
+  const sha = async (b: Uint8Array) => Buffer.from(await crypto.subtle.digest('SHA-256', b as Uint8Array<ArrayBuffer>)).toString('hex');
+
+  /** Every ledger row must appear in the workbook with the same values and, for tool rows, its own picture. */
+  async function expectWorkbookMatchesTable(h: Harness, book: XlsxBook) {
+    const imgs = await book.images();
+    for (const row of h.engine.inventory.listRows()) {
+      expect(book.getText(row.excelRow, 3)).toBe(row.sku.trim());
+      expect(book.getText(row.excelRow, 4)).toBe(row.name.trim());
+      expect(book.getCell(row.excelRow, 6)).toBe(row.qty);
+      if (row.origin !== 'imported' && row.imageKey) {
+        const atRow = imgs.filter((i) => i.row === row.excelRow && i.col === 8);
+        expect(atRow).toHaveLength(1);
+        const thumb = await h.repo.db.get('invImages', row.imageKey);
+        expect(await sha((await book.mediaBytes(atRow[0]!.mediaPath))!)).toBe(await sha(new Uint8Array(thumb!.bytes)));
+      }
+    }
+  }
+
+  it('rows follow the order the messages were sent, even when downloads finish out of order', async () => {
+    const { wa, h, bridge } = await setup();
+    const a = wa.addMessage(CHAT, { caption: 'رقم الصنف 7095-1 العدد 5', image: jpeg(70) });
+    const b = wa.addMessage(CHAT, { caption: 'رقم الصنف 7095-2 العدد 6', image: jpeg(71) });
+    const c = wa.addMessage(CHAT, { caption: 'رقم الصنف 7095-3 العدد 7', image: jpeg(72) });
+    wa.failures.set(a.id, { count: 3, error: 'net::ERR_CONNECTION_RESET' }); // first one finishes last
+    await bridge.deliverBatch([a, b, c]);
+    await settle(h);
+    const order = h.engine.inventory.listRows().filter((r) => r.origin !== 'imported').map((r) => r.sku);
+    expect(order).toEqual(['7095-1', '7095-2', '7095-3']);
+  });
+
+  it('photos sent in the same second keep their WhatsApp order', async () => {
+    const { wa, h, bridge } = await setup();
+    const ts = 1_800_000_000;
+    const album = ['7201', '7202', '7203', '7204'].map((sku, i) => wa.addMessage(CHAT, { caption: `رقم الصنف ${sku} العدد ${i + 1}`, image: jpeg(120 + i), ts }));
+    wa.failures.set(album[0]!.id, { count: 2, error: 'net::ERR_CONNECTION_RESET' });
+    wa.failures.set(album[1]!.id, { count: 1, error: 'net::ERR_CONNECTION_RESET' });
+    await bridge.deliverBatch(album);
+    await settle(h);
+    expect(h.engine.inventory.listRows().filter((r) => r.origin !== 'imported').map((r) => r.sku)).toEqual(['7201', '7202', '7203', '7204']);
+  });
+
+  it('an older message found later moves into place – and the Excel file (and the download) stay identical to the table', async () => {
+    const { wa, h, bridge, dir } = await setup();
+    const older = wa.addMessage(CHAT, { caption: 'رقم الصنف 7101-1 العدد 4', image: jpeg(80) });
+    const silver = wa.addMessage(CHAT, { caption: 'رقم الصنف 7101-2 العدد 9 ميداليات سادة فضي', image: jpeg(81) });
+    const bronze = wa.addMessage(CHAT, { caption: 'رقم الصنف 7101-3 العدد 3 ميداليات سادة برونزي', image: jpeg(82) });
+    await bridge.deliverBatch([silver, bronze]);
+    await settle(h);
+    let book = await exported(h, dir);
+    await expectWorkbookMatchesTable(h, book);
+    // Now the older message arrives (historical scan) – everything after it shifts down by one row.
+    await h.engine.ingest([older], 'history');
+    await settle(h);
+    const rows = h.engine.inventory.listRows().filter((r) => r.origin !== 'imported');
+    expect(rows.map((r) => r.sku)).toEqual(['7101-1', '7101-2', '7101-3']);
+    book = await exported(h, dir);
+    await expectWorkbookMatchesTable(h, book);
+    // Exactly one picture per tool row – no stale picture left at the old positions.
+    const toolPics = (await book.images()).filter((i) => i.ownedByTool);
+    expect(toolPics.map((i) => i.row).sort((x, y) => x - y)).toEqual(rows.map((r) => r.excelRow));
+    // The downloaded copy is the same workbook as the table.
+    const { bytes } = await h.engine.inventory.buildWorkbook();
+    await expectWorkbookMatchesTable(h, await XlsxBook.load(bytes));
+  });
+
+  it('edits and deletions in the table are reproduced exactly (no stale values or pictures)', async () => {
+    const { wa, h, bridge, dir } = await setup();
+    const msgs = [1, 2, 3, 4].map((i) => wa.addMessage(CHAT, { caption: `رقم الصنف 72${i} العدد ${i}`, image: jpeg(90 + i) }));
+    await bridge.deliverBatch(msgs);
+    await settle(h);
+    await exported(h, dir);
+    const second = rowsBySku(h, '722')[0]!;
+    await h.engine.inventory.updateRow(second.id!, { name: 'ميداليات سادة فضي', qty: 11 });
+    await h.engine.inventory.deleteRow(rowsBySku(h, '721')[0]!.id!);
+    const book = await exported(h, dir);
+    await expectWorkbookMatchesTable(h, book);
+    const lastToolRow = Math.max(...h.engine.inventory.listRows().map((r) => r.excelRow));
+    expect(book.getCell(lastToolRow + 1, 3)).toBeNull(); // the freed row is empty
+    expect((await book.images()).filter((i) => i.ownedByTool)).toHaveLength(3);
+  });
+
+  it('pictures are centred in the picture cell', async () => {
+    const { wa, h, bridge, dir } = await setup();
+    await bridge.deliver(wa.addMessage(CHAT, { caption: 'رقم الصنف 7300 العدد 1', image: jpeg(95) }));
+    await settle(h);
+    const book = await exported(h, dir);
+    const pic = (await book.images()).find((i) => i.ownedByTool)!;
+    const from = pic.anchor.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing', 'from')[0]!;
+    const colOff = Number(from.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing', 'colOff')[0]!.textContent);
+    const ext = pic.anchor.getElementsByTagNameNS('http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing', 'ext')[0]!;
+    const width = Number(ext.getAttribute('cx'));
+    const cellWidth = book.columnWidthPx(8) * 9525;
+    expect(Math.abs(colOff * 2 + width - cellWidth)).toBeLessThan(2 * 9525); // equal margins left and right
+  });
+
+  it('the user\'s own pictures are centred too, without changing the picture data', async () => {
+    const { h, dir } = await setup();
+    const book = await exported(h, dir);
+    const XDR = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing';
+    const original = await XlsxBook.load(new Uint8Array(FIXTURE));
+    const before = await original.images();
+    const after = await book.images();
+    expect(after.filter((i) => !i.ownedByTool)).toHaveLength(before.length);
+    for (const img of after.filter((i) => !i.ownedByTool)) {
+      const colOff = Number(img.anchor.getElementsByTagNameNS(XDR, 'colOff')[0]!.textContent);
+      const cx = Number(img.anchor.getElementsByTagNameNS(XDR, 'ext')[0]!.getAttribute('cx'));
+      expect(Math.abs(colOff * 2 + cx - book.columnWidthPx(8) * 9525)).toBeLessThan(2 * 9525);
+      const same = before.find((b) => b.row === img.row)!;
+      expect(await sha((await book.mediaBytes(img.mediaPath))!)).toBe(await sha((await original.mediaBytes(same.mediaPath))!));
+    }
+  });
+
+  it('upgrading from an older version rebuilds a clean original (stale rows and pictures removed)', async () => {
+    const { wa, h, bridge, dir, db } = await setup();
+    await bridge.deliverBatch([1, 2].map((i) => wa.addMessage(CHAT, { caption: `رقم الصنف 74${i} العدد ${i}`, image: jpeg(100 + i) })));
+    await settle(h);
+    await exported(h, dir);
+    // Simulate the old version: base polluted with a stale row + picture, no original stored.
+    const stale = await XlsxBook.load(new Uint8Array((await h.repo.getKv<ArrayBuffer>('inv.base'))!));
+    stale.setCell(20, 3, 'STALE-1');
+    stale.setCell(20, 6, 999);
+    await stale.addImage(20, 8, jpeg(200), 'jpeg', { width: 50, height: 50 });
+    await h.repo.setKv('inv.base', (await stale.save()).slice().buffer);
+    await h.repo.deleteKv('inv.original');
+    await shutdown(h, bridge);
+    const h2 = await bootEngine(db, dir, {}, { embedder: new FakeEmbedder(), thumbnail: identityThumbnail });
+    const { bytes } = await h2.engine.inventory.buildWorkbook();
+    const book = await XlsxBook.load(bytes);
+    expect(book.getCell(20, 3)).toBeNull();
+    expect((await book.images()).filter((i) => i.row === 20)).toHaveLength(0);
+    await expectWorkbookMatchesTable(h2, book);
+  });
+
+  it('SKU variants typed with spaces are recorded as written and not merged with each other', async () => {
+    const { wa, h, bridge } = await setup();
+    const caps = ['رقم الصنف 7095 -1 العدد 5', 'رقم الصنف 7095 - 2 العدد 6', 'رقم الصنف 7095- 3 العدد 7', 'رقم الصنف 7095-4 العدد 8'];
+    await bridge.deliverBatch(caps.map((c, i) => wa.addMessage(CHAT, { caption: c, image: jpeg(110 + i) })));
+    await settle(h);
+    const rows = h.engine.inventory.listRows().filter((r) => r.origin !== 'imported');
+    expect(rows.map((r) => [r.sku, r.qty])).toEqual([
+      ['7095-1', 5],
+      ['7095-2', 6],
+      ['7095-3', 7],
+      ['7095-4', 8],
+    ]);
+  });
+});

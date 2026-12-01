@@ -365,6 +365,11 @@ export function InventoryPanel({ state, t, run, act, lang }: { state: EngineStat
                   </td>
                   <td>
                     <EditCell t={t} kind="number" value={r.qty} onSave={(v) => update(r.id!, { qty: num(v) })} />
+                    {r.sources.length > 1 && (
+                      <span className="tag qty-breakdown" title={r.sources.map((s) => `«${s.caption}»`).join('\n')}>
+                        {r.sources.map((s) => (s.linkedOnly ? `✓${s.qty ?? ''}` : String(s.qty ?? '—'))).join(' + ')}
+                      </span>
+                    )}
                   </td>
                   <td>
                     <EditCell t={t} value={r.unit} onSave={(v) => update(r.id!, { unit: v })} />

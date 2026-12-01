@@ -22,6 +22,8 @@ export interface InvSource {
   qty: number | null;
   caption: string;
   ts: number;
+  /** Order of the message among messages with the same timestamp. */
+  seq?: number;
   hash?: string;
   /** true when the message was linked to a quantity that was already in the sheet. */
   linkedOnly?: boolean;
@@ -102,8 +104,10 @@ export interface InventoryMeta {
   /** SHA-256 of the last file we imported or wrote (external-change detection). */
   lastHash?: string;
   lastExportAt?: number;
-  /** Excel rows of deleted ledger rows still to be cleared in the file. */
+  /** Excel rows of deleted IMPORTED rows; cleared in every generated workbook. */
   pendingClears: number[];
+  /** Last row used by the imported file; rows added by the tool start after it. */
+  lastImportedRow?: number;
   importedAt?: number;
 }
 

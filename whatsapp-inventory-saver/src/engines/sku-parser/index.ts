@@ -55,13 +55,25 @@ export function sanitizeSku(raw: string): string | null {
   return sku;
 }
 
+/**
+ * Senders often type a variant with spaces around the dash: "7095 -1",
+ * "7095 - 1", "7095- 1". Join them into "7095-1" when the part after the dash
+ * is a short variant number (shorter than the base). "179 - 180" stays two
+ * numbers (→ ambiguous, manual review).
+ */
+export function joinSpacedVariants(text: string): string {
+  return text.replace(/(\d{2,})(\s*)([-_])(\s*)(\d{1,3})(?![\d.])/g, (m, base: string, s1: string, sep: string, s2: string, suffix: string) =>
+    (s1 || s2) && suffix.length < base.length ? `${base}${sep}${suffix}` : m,
+  );
+}
+
 export interface SkuParserOptions {
   /** Accept a caption that is nothing but a number (e.g. "179"). Off by default. */
   acceptBareNumber?: boolean;
 }
 
 export function extractSku(caption: string | null | undefined, options: SkuParserOptions = {}): SkuResult {
-  const text = normalizeCaption(caption ?? '');
+  const text = joinSpacedVariants(normalizeCaption(caption ?? ''));
   if (!text) return { ok: false, reason: 'empty', candidates: [] };
 
   const valid = new Map<string, string>(); // sku -> label

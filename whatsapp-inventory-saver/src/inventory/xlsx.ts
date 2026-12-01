@@ -12,6 +12,7 @@
  */
 import JSZip from 'jszip';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
+import { imagePixelSize } from '../utils/image-size';
 
 type XDocument = ReturnType<DOMParser['parseFromString']>;
 type XElement = NonNullable<XDocument['documentElement']>;
@@ -121,6 +122,8 @@ export interface SheetImage {
   col: number;
   mediaPath: string;
   anchor: XElement;
+  /** Picture inserted by this tool (cNvPr descr="wis"). */
+  ownedByTool: boolean;
 }
 
 export class XlsxBook {
@@ -462,7 +465,8 @@ export class XlsxBook {
         const endRow = toOff > 0 ? toRow : Math.max(fromRow, toRow - 1);
         rowZero = Math.floor((fromRow + endRow) / 2 + 0.5);
       }
-      out.push({ row: rowZero + 1, col: fromCol + 1, mediaPath: media, anchor });
+      const descr = descendants(pic, NS.xdr, 'cNvPr')[0]?.getAttribute('descr');
+      out.push({ row: rowZero + 1, col: fromCol + 1, mediaPath: media, anchor, ownedByTool: descr === 'wis' });
     }
     return out;
   }
@@ -485,16 +489,19 @@ export class XlsxBook {
 
     const maxW = Math.max(24, this.columnWidthPx(col) - 8);
     const maxH = Math.max(24, this.rowHeightPx(row) - 8);
-    const scale = Math.min(maxW / size.width, maxH / size.height, 1);
+    // Fit inside the cell (enlarging small thumbnails too) and centre it.
+    const scale = Math.min(maxW / size.width, maxH / size.height);
     const w = Math.max(1, Math.round(size.width * scale));
     const h = Math.max(1, Math.round(size.height * scale));
+    const offX = Math.max(0, Math.round((this.columnWidthPx(col) - w) / 2));
+    const offY = Math.max(0, Math.round((this.rowHeightPx(row) - h) / 2));
     const ids = descendants(root, NS.xdr, 'cNvPr').map((e) => Number(e.getAttribute('id')) || 0);
     const id = Math.max(0, ...ids) + 1;
     const p = root.prefix ? `${root.prefix}:` : '';
     const ap = 'a:';
     const xml =
       `<${p}oneCellAnchor xmlns${root.prefix ? ':' + root.prefix : ''}="${NS.xdr}" xmlns:a="${NS.a}" xmlns:r="${NS.r}">` +
-      `<${p}from><${p}col>${col - 1}</${p}col><${p}colOff>${4 * EMU_PER_PX}</${p}colOff><${p}row>${row - 1}</${p}row><${p}rowOff>${4 * EMU_PER_PX}</${p}rowOff></${p}from>` +
+      `<${p}from><${p}col>${col - 1}</${p}col><${p}colOff>${offX * EMU_PER_PX}</${p}colOff><${p}row>${row - 1}</${p}row><${p}rowOff>${offY * EMU_PER_PX}</${p}rowOff></${p}from>` +
       `<${p}ext cx="${w * EMU_PER_PX}" cy="${h * EMU_PER_PX}"/>` +
       `<${p}pic><${p}nvPicPr><${p}cNvPr id="${id}" name="WIS Picture ${id}" descr="wis"/><${p}cNvPicPr><${ap}picLocks noChangeAspect="1"/></${p}cNvPicPr></${p}nvPicPr>` +
       `<${p}blipFill><${ap}blip r:embed="${rid}"/><${ap}stretch><${ap}fillRect/></${ap}stretch></${p}blipFill>` +
@@ -503,6 +510,73 @@ export class XlsxBook {
     const frag = new DOMParser().parseFromString(xml, 'text/xml').documentElement!;
     root.appendChild(doc.importNode(frag, true));
     this.markDirty(this.drawingPath!);
+  }
+
+  /**
+   * Re-anchor existing pictures so they sit centred inside their cell (fitted
+   * to it; several pictures of one row are placed side by side). The picture
+   * data itself is untouched – only its position/size in the sheet changes.
+   */
+  async centerImages(col: number, rows?: Set<number>): Promise<number> {
+    const doc = await this.drawingDoc(false);
+    if (!doc?.documentElement || !this.drawingPath) return 0;
+    const root = doc.documentElement;
+    const groups = new Map<number, SheetImage[]>();
+    for (const img of await this.images()) {
+      if (img.col !== col || (rows && !rows.has(img.row))) continue;
+      groups.set(img.row, [...(groups.get(img.row) ?? []), img]);
+    }
+    const p = root.prefix ? `${root.prefix}:` : '';
+    let n = 0;
+    for (const [row, imgs] of groups) {
+      const cellW = this.columnWidthPx(col);
+      const cellH = this.rowHeightPx(row);
+      const slotW = Math.max(16, (cellW - 8) / imgs.length);
+      for (const [k, img] of imgs.entries()) {
+        const pic = child(img.anchor, NS.xdr, 'pic');
+        if (!pic) continue;
+        const media = await this.mediaBytes(img.mediaPath);
+        let size = media ? imagePixelSize(media) : null;
+        if (!size) {
+          const ext = descendants(pic, NS.a, 'ext')[0];
+          const cx = Number(ext?.getAttribute('cx'));
+          const cy = Number(ext?.getAttribute('cy'));
+          size = cx > 0 && cy > 0 ? { width: cx / EMU_PER_PX, height: cy / EMU_PER_PX } : null;
+        }
+        if (!size || size.width <= 0 || size.height <= 0) continue;
+        const scale = Math.min((slotW - 4) / size.width, (cellH - 8) / size.height);
+        const w = Math.max(1, Math.round(size.width * scale));
+        const h = Math.max(1, Math.round(size.height * scale));
+        const offX = Math.max(0, Math.round(4 + k * slotW + (slotW - w) / 2));
+        const offY = Math.max(0, Math.round((cellH - h) / 2));
+        const frag = new DOMParser().parseFromString(
+          `<${p}oneCellAnchor xmlns${root.prefix ? ':' + root.prefix : ''}="${NS.xdr}"><${p}from><${p}col>${col - 1}</${p}col><${p}colOff>${offX * EMU_PER_PX}</${p}colOff><${p}row>${row - 1}</${p}row><${p}rowOff>${offY * EMU_PER_PX}</${p}rowOff></${p}from><${p}ext cx="${w * EMU_PER_PX}" cy="${h * EMU_PER_PX}"/><${p}clientData/></${p}oneCellAnchor>`,
+          'text/xml',
+        ).documentElement!;
+        const anchor = doc.importNode(frag, true) as XElement;
+        const clientData = child(anchor, NS.xdr, 'clientData')!;
+        const picCopy = pic.cloneNode(true) as XElement;
+        const xfrmExt = descendants(picCopy, NS.a, 'xfrm')[0];
+        const e = xfrmExt ? child(xfrmExt, NS.a, 'ext') : null;
+        if (e) {
+          e.setAttribute('cx', String(w * EMU_PER_PX));
+          e.setAttribute('cy', String(h * EMU_PER_PX));
+        }
+        anchor.insertBefore(picCopy, clientData);
+        img.anchor.parentNode?.replaceChild(anchor, img.anchor);
+        n++;
+      }
+    }
+    if (n) this.markDirty(this.drawingPath);
+    return n;
+  }
+
+  /** Remove every picture matching a predicate. */
+  async removeImagesWhere(pred: (img: SheetImage) => boolean): Promise<number> {
+    const imgs = (await this.images()).filter(pred);
+    for (const img of imgs) img.anchor.parentNode?.removeChild(img.anchor);
+    if (imgs.length) this.markDirty(this.drawingPath!);
+    return imgs.length;
   }
 
   /** Remove pictures that belong to a row (used when a row is deleted in the editor). */

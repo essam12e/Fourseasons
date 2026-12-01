@@ -434,6 +434,12 @@ export class Engine {
     return { status: 'review', parsed, failure: qty.ok ? undefined : qty.reason === 'ambiguous' ? 'qty_ambiguous' : 'no_qty' };
   }
 
+  private ingestCounter = 0;
+  /** Strictly increasing across restarts: ms clock × 1000 + counter. */
+  private nextIngestSeq(): number {
+    return this.now() * 1000 + (this.ingestCounter++ % 1000);
+  }
+
   private async createTask(msg: WaMessage, origin: TaskOrigin): Promise<'exists' | 'review' | 'queued' | 'ignored'> {
     const existing = await this.repo.getTask(msg.id);
     if (existing) {
@@ -459,6 +465,7 @@ export class Engine {
       skuFailure: decision.failure,
       attempts: 0,
       createdAt: now,
+      ingestSeq: this.nextIngestSeq(),
       updatedAt: now,
     };
     const inserted = await this.repo.insertTaskIfAbsent(task);
@@ -520,6 +527,7 @@ export class Engine {
         chatId: t.chatId,
         caption: captionOverride ?? t.caption,
         ts: t.timestamp,
+        seq: t.ingestSeq,
         sku: t.sku,
         hash: t.hash ?? t.mediaHash,
         qtyOverride: t.manualQty,

@@ -28,7 +28,7 @@ import { detectLayout, isUsedRow, LayoutError } from './layout';
 import type { AlertType, CatalogEntry, InvAlert, InvRow, InvSource, InventoryMeta, InventoryState, NameSource, SheetLayout } from './types';
 
 export const KV_INV_META = 'inv.meta';
-import { KV_INV_BASE } from '../storage/database/keys';
+import { KV_INV_BASE, KV_INV_ORIGINAL } from '../storage/database/keys';
 export { KV_INV_BASE };
 export const DEFAULT_FILE_NAME = 'جرد المخزون.xlsx';
 
@@ -54,6 +54,7 @@ export interface MessageInput {
   chatId: string;
   caption: string;
   ts: number;
+  seq?: number;
   /** SKU already validated by the image pipeline. */
   sku: string;
   hash?: string;
@@ -98,7 +99,71 @@ export class InventoryManager {
     this.rows = new Map((await db.getAll('invRows')).map((r) => [r.id!, r]));
     this.alerts = new Map((await db.getAll('invAlerts')).map((a) => [a.id!, a]));
     this.catalog = new Map((await db.getAll('catalog')).map((c) => [c.key, c]));
+    await this.migrateOriginal();
+    await this.relayout();
     void this.buildCatalog();
+  }
+
+  /**
+   * Versions ≤ 1.2.0 kept only the last written workbook. Recover a clean
+   * "original" from it: drop the rows and pictures this tool added after the
+   * imported data, so every workbook can be regenerated from scratch.
+   */
+  private async migrateOriginal(): Promise<void> {
+    if (!this.meta.configured || !this.meta.layout) return;
+    if (await this.deps.repo.getKv<ArrayBuffer>(KV_INV_ORIGINAL)) return;
+    const base = await this.deps.repo.getKv<ArrayBuffer>(KV_INV_BASE);
+    if (!base) return;
+    const imported = [...this.rows.values()].filter((r) => r.origin === 'imported');
+    const last = Math.max(this.meta.layout.dataStart - 1, ...imported.map((r) => r.excelRow));
+    const book = await XlsxBook.load(new Uint8Array(base));
+    const { cols } = this.meta.layout;
+    for (let r = last + 1; r <= book.maxRow; r++) {
+      for (const k of ['barcode', 'sku', 'name', 'unit', 'qty', 'notes'] as const) if (cols[k]) book.setCell(r, cols[k]!, null);
+    }
+    await book.removeImagesWhere((img) => img.ownedByTool && img.row > last);
+    const clean = await book.save();
+    await this.deps.repo.db.put('kv', clean.slice().buffer, KV_INV_ORIGINAL);
+    this.meta.lastImportedRow = last;
+    await this.saveMeta();
+  }
+
+  /** Sort key that follows the order the messages were sent in WhatsApp. */
+  private orderKey(r: InvRow): [number, number] {
+    // Earliest message of the row: WhatsApp timestamp, then arrival order within that second.
+    let best: InvSource | undefined;
+    for (const s of r.sources) {
+      if (!s.ts) continue;
+      if (!best || s.ts < best.ts || (s.ts === best.ts && (s.seq ?? Infinity) < (best.seq ?? Infinity))) best = s;
+    }
+    return best ? [best.ts * 1000, best.seq ?? r.createdAt] : [r.createdAt, r.createdAt];
+  }
+
+  /**
+   * Rows added by the tool (from WhatsApp or by hand) are kept, in WhatsApp
+   * order, in the rows right after the imported data (skipping separator rows).
+   * Imported rows never move.
+   */
+  private async relayout(): Promise<void> {
+    const layout = this.meta.layout;
+    const sep = new Set(layout?.separatorRows ?? []);
+    const start = this.meta.lastImportedRow ?? Math.max((layout?.dataStart ?? 3) - 1, ...[...this.rows.values()].filter((r) => r.origin === 'imported').map((r) => r.excelRow));
+    const ext = [...this.rows.values()]
+      .filter((r) => r.origin !== 'imported')
+      .sort((a, b) => {
+        const [a1, a2] = this.orderKey(a);
+        const [b1, b2] = this.orderKey(b);
+        return a1 - b1 || a2 - b2 || (a.id ?? 0) - (b.id ?? 0);
+      });
+    let r = start;
+    for (const row of ext) {
+      do r++;
+      while (sep.has(r));
+      if (row.excelRow !== r) {
+        row.excelRow = r;
+        await this.putRow(row);
+      }
+    }
   }
 
   state(): InventoryState {
@@ -316,7 +381,7 @@ export class InventoryManager {
     }
     for (const a of this.alerts.values()) if (a.status === 'open' && a.pending?.msgId === m.msgId) return 'already';
 
-    const source: InvSource = { msgId: m.msgId, chatId: m.chatId, sku, qty, caption: m.caption, ts: m.ts, hash: m.hash };
+    const source: InvSource = { msgId: m.msgId, chatId: m.chatId, sku, qty, caption: m.caption, ts: m.ts, seq: m.seq, hash: m.hash };
     const candidates = this.rowsBySku(key);
     let outcome: ApplyOutcome;
     let row: InvRow | undefined;
@@ -345,6 +410,7 @@ export class InventoryManager {
       });
       row.imageKey = await this.storeThumbnail(`m:${m.msgId}`, bytes);
       await this.putRow(row);
+      await this.relayout();
       await this.learn(row, vector);
       if (!name) {
         await this.raise('name-not-found', { rowId: row.id, sku, params: { sku, note: parsed.note } });
@@ -492,9 +558,10 @@ export class InventoryManager {
       createdAt: this.now(),
       updatedAt: this.now(),
     });
+    await this.relayout();
     this.scheduleExport();
     this.changed();
-    return row;
+    return this.rows.get(row.id!) ?? row;
   }
 
   async deleteRow(id: number): Promise<void> {
@@ -502,8 +569,11 @@ export class InventoryManager {
     if (!row) return;
     await this.deps.repo.db.delete('invRows', id);
     this.rows.delete(id);
-    if (!this.meta.pendingClears.includes(row.excelRow)) this.meta.pendingClears.push(row.excelRow);
-    await this.saveMeta();
+    if (row.origin === 'imported' && !this.meta.pendingClears.includes(row.excelRow)) {
+      this.meta.pendingClears.push(row.excelRow);
+      await this.saveMeta();
+    }
+    await this.relayout();
     for (const a of this.alerts.values()) if (a.status === 'open' && a.rowId === id) await this.closeAlert(a, 'row-deleted');
     if (row.imageKey) {
       this.catalog.delete(row.imageKey);
@@ -556,6 +626,7 @@ export class InventoryManager {
             createdAt: this.now(),
             updatedAt: this.now(),
           });
+          await this.relayout();
         } else if (action !== 'ignore') return;
         break;
       case 'changed':
@@ -714,16 +785,19 @@ export class InventoryManager {
     }
 
     await db.put('kv', bytes.slice().buffer, KV_INV_BASE);
+    await db.put('kv', bytes.slice().buffer, KV_INV_ORIGINAL);
     this.meta = {
       configured: true,
       fileName: safeFileName(fileName),
       layout,
       lastHash: await sha256Hex(bytes),
       pendingClears: [],
+      lastImportedRow: Math.max(layout.dataStart - 1, ...imported.map((r) => r.excelRow)),
       importedAt: this.now(),
       lastExportAt: this.meta.lastExportAt,
     };
     await this.saveMeta();
+    await this.relayout();
     this.catalogBuild = null;
     void this.buildCatalog();
     await this.deps.log('success', 'inv.imported', { rows: imported.length, images, file: this.meta.fileName });
@@ -779,14 +853,15 @@ export class InventoryManager {
    */
   private async applyLedger(book: XlsxBook): Promise<InvRow[]> {
     const { cols } = this.meta.layout!;
+    // Rows of the original file the user deleted in the tool.
     for (const r of this.meta.pendingClears) {
       if ([...this.rows.values()].some((x) => x.excelRow === r)) continue;
       for (const k of ['barcode', 'sku', 'name', 'unit', 'qty', 'notes'] as const) if (cols[k]) book.setCell(r, cols[k]!, null);
       if (cols.image) await book.removeImagesAt(r, cols.image);
     }
     const rows = this.listRows();
-    const withNewImage: InvRow[] = [];
-    const picturedRows = cols.image ? new Set((await book.images()).filter((i) => i.col === cols.image).map((i) => i.row)) : new Set<number>();
+    const withImage: InvRow[] = [];
+    let lastSeq = 0;
     for (const row of rows) {
       const r = row.excelRow;
       if (cols.sku) book.setCell(r, cols.sku, cellValue(row.sku, book.getCell(r, cols.sku)));
@@ -795,44 +870,59 @@ export class InventoryManager {
       if (cols.unit) book.setCell(r, cols.unit, row.unit === '' ? null : row.unit);
       if (cols.notes) book.setCell(r, cols.notes, row.notes === '' ? null : row.notes);
       if (cols.qty) book.setCell(r, cols.qty, row.qty);
-      if (cols.seq && book.getText(r, cols.seq) === '') {
-        const prev = [...rows].reverse().find((x) => x.excelRow < r && x.seq !== null && x.seq !== undefined && /^\d+$/.test(String(x.seq)));
-        const seq = (prev ? Number(prev.seq) : 0) + 1;
-        book.setCell(r, cols.seq, seq);
-        row.seq = seq;
+      if (cols.seq) {
+        const current = book.getText(r, cols.seq);
+        if (/^\d+$/.test(current)) lastSeq = Number(current);
+        else if (current === '') {
+          lastSeq += 1;
+          book.setCell(r, cols.seq, lastSeq);
+          row.seq = lastSeq;
+        }
       }
-      // Add the picture when this workbook does not have one in that cell yet.
-      if (row.imageKey && cols.image && !picturedRows.has(r)) {
+      // Rows added by the tool get their own picture, centred in the picture cell.
+      if (row.origin !== 'imported' && row.imageKey && cols.image) {
         const img = await this.deps.repo.db.get('invImages', row.imageKey);
         if (img) {
           await book.addImage(r, cols.image, new Uint8Array(img.bytes), img.mime === 'image/png' ? 'png' : 'jpeg', { width: img.width, height: img.height });
-          picturedRows.add(r);
-          withNewImage.push(row);
+          withImage.push(row);
         }
       }
     }
-    return withNewImage;
+    // Every picture centred in its cell (the user's own pictures too).
+    if (cols.image) await book.centerImages(cols.image, new Set(rows.map((r) => r.excelRow)));
+    return withImage;
+  }
+
+  /** The user's original workbook – every generated workbook starts from it. */
+  private async originalBytes(): Promise<Uint8Array | null> {
+    const original = (await this.deps.repo.getKv<ArrayBuffer>(KV_INV_ORIGINAL)) ?? (await this.deps.repo.getKv<ArrayBuffer>(KV_INV_BASE));
+    return original ? new Uint8Array(original) : null;
+  }
+
+  /**
+   * Generate the workbook = original file + the inventory table, exactly as
+   * shown in the dashboard. Used for the file in the folder AND for "download a
+   * copy", so both are always identical to the table.
+   */
+  private async generate(): Promise<Uint8Array> {
+    const original = await this.originalBytes();
+    if (!original) throw new InventoryError('no_base');
+    await this.relayout();
+    const book = await XlsxBook.load(original);
+    await this.applyLedger(book);
+    return book.save();
   }
 
   /** Fresh workbook with everything in the ledger, independent of the folder (for "download a copy"). */
   async buildWorkbook(): Promise<{ bytes: Uint8Array; fileName: string }> {
     if (!this.meta.configured || !this.meta.layout) throw new InventoryError('not_configured');
-    const base = await this.deps.repo.getKv<ArrayBuffer>(KV_INV_BASE);
-    if (!base) throw new InventoryError('no_base');
-    const book = await XlsxBook.load(new Uint8Array(base));
-    await this.applyLedger(book);
-    return { bytes: await book.save(), fileName: this.meta.fileName };
+    return { bytes: await this.generate(), fileName: this.meta.fileName };
   }
 
   private async doExport(): Promise<void> {
     const dir = this.deps.getDirectory();
     if (!dir) {
       this.exportError = 'folder';
-      return;
-    }
-    const base = await this.deps.repo.getKv<ArrayBuffer>(KV_INV_BASE);
-    if (!base) {
-      this.exportError = 'no_base';
       return;
     }
     try {
@@ -843,22 +933,13 @@ export class InventoryManager {
         await this.raise('external-change', { params: { file: this.meta.fileName } });
         return;
       }
-      const book = await XlsxBook.load(new Uint8Array(base));
-      const withNewImage = await this.applyLedger(book);
-      if (!book.changed && onDisk) {
-        this.exportError = undefined;
-        return;
-      }
-      const out = await book.save();
+      const out = await this.generate();
       const hash = await sha256Hex(out);
-      await writeVerified(dir, this.meta.fileName, out, hash, { allowOverwrite: true });
-      await this.deps.repo.db.put('kv', out.slice().buffer, KV_INV_BASE);
-      for (const row of withNewImage) {
-        row.excelHasImage = true;
-        await this.putRow(row);
+      if (!onDisk || onDisk.hash !== hash) {
+        await writeVerified(dir, this.meta.fileName, out, hash, { allowOverwrite: true });
       }
+      await this.deps.repo.db.put('kv', out.slice().buffer, KV_INV_BASE);
       this.meta.lastHash = hash;
-      this.meta.pendingClears = [];
       this.meta.lastExportAt = this.now();
       await this.saveMeta();
       this.exportError = undefined;

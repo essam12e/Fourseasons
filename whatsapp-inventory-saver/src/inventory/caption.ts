@@ -3,7 +3,7 @@
  * ("العدد", "الجرد الفعلي", "الكمية", "Qty"…) and the remaining free text,
  * which becomes the row's note. Deterministic, no AI.
  */
-import { extractSku, type SkuParserOptions } from '../engines/sku-parser';
+import { extractSku, joinSpacedVariants, type SkuParserOptions } from '../engines/sku-parser';
 import { normalizeCaption, normalizeDigits } from '../utils/text';
 import type { SkuResult } from '../types';
 
@@ -54,7 +54,7 @@ function lightNormalize(s: string): string {
 }
 
 export function extractNote(caption: string): string {
-  return lightNormalize(caption)
+  return joinSpacedVariants(lightNormalize(caption))
     .replace(SKU_SEGMENT, ' ')
     .replace(QTY_PATTERN, ' ')
     .replace(/[\s:#=\-.,،؛;|/]+/g, ' ')

@@ -310,6 +310,46 @@ import sys, openpyxl
 ws = openpyxl.load_workbook(sys.argv[1]).active
 print(';'.join(f"{ws.cell(r,3).value}={ws.cell(r,6).value}" for r in range(4, ws.max_row+1) if ws.cell(r,3).value is not None))
 `, dlPath]).toString();
+  // Every picture in the downloaded file belongs to its own row (no image/row mix-up).
+  const thumbs = await dash.evaluate(async () => {
+    const db = await new Promise((res) => {
+      const q = indexedDB.open('whatsapp-inventory-saver');
+      q.onsuccess = () => res(q.result);
+    });
+    const all = (store) =>
+      new Promise((res) => {
+        const q = db.transaction(store).objectStore(store).getAll();
+        q.onsuccess = () => res(q.result);
+      });
+    const rows = await all('invRows');
+    const imgs = new Map((await all('invImages')).map((i) => [i.key, i]));
+    const toB64 = (buf) => {
+      const b = new Uint8Array(buf);
+      let s = '';
+      for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+      return btoa(s);
+    };
+    return rows.filter((r) => r.origin !== 'imported' && r.imageKey && imgs.get(r.imageKey)).map((r) => ({ row: r.excelRow, sku: r.sku, b64: toB64(imgs.get(r.imageKey).bytes) }));
+  });
+  writeFileSync(join(shots, 'thumbs.json'), JSON.stringify(thumbs));
+  const match = execFileSync('python3', ['-I', '-c', `
+import sys, json, zipfile, re, base64, hashlib, posixpath
+z = zipfile.ZipFile(sys.argv[1]); rows = json.load(open(sys.argv[2]))
+d = [n for n in z.namelist() if re.match(r'xl/drawings/drawing\\d+\\.xml$', n)][0]
+rels = z.read(posixpath.join('xl/drawings/_rels', posixpath.basename(d) + '.rels')).decode()
+rid = dict(re.findall(r'Id="([^"]+)"[^>]*Target="([^"]+)"', rels)) | {a: b for b, a in re.findall(r'Target="([^"]+)"[^>]*Id="([^"]+)"', rels)}
+xml = z.read(d).decode(); bad = []
+for a in re.findall(r'<(?:xdr:)?oneCellAnchor.*?</(?:xdr:)?oneCellAnchor>', xml, re.S):
+    if 'descr="wis"' not in a: continue
+    row = int(re.search(r'<(?:xdr:)?row>(\\d+)<', a).group(1)) + 1
+    emb = re.search(r'r:embed="([^"]+)"', a).group(1)
+    media = posixpath.normpath(posixpath.join('xl/drawings', rid[emb]))
+    h = hashlib.sha256(z.read(media)).hexdigest()
+    exp = [r for r in rows if r['row'] == row]
+    if not exp or hashlib.sha256(base64.b64decode(exp[0]['b64'])).hexdigest() != h: bad.append(row)
+print('OK' if not bad and len(rows) else 'BAD ' + str(bad) + ' of ' + str(len(rows)))
+`, dlPath, join(shots, 'thumbs.json')]).toString().trim();
+  assert(match === 'OK', `every picture in the downloaded file is the picture of its own row (${match}, ${thumbs.length} rows)`);
   assert(dl.includes('7392-205-2=13') && dl.includes('186-3=6') && dl.includes('179=26'), `downloaded copy contains the additions (${dl.trim().slice(0, 120)}…)`);
   await dash.emulateMedia({ colorScheme: 'dark' });
   await dash.waitForTimeout(1200); // let the 150 ms colour transitions finish
