@@ -4,3 +4,4 @@ export const KV_MONITORING = 'monitoring';
 export const KV_SCAN_JOB = 'scanJob';
 export const KV_INV_IMPORT = 'inv.importBytes';
 export const KV_INV_BASE = 'inv.base';
+export const KV_INV_DOWNLOAD = 'inv.download';

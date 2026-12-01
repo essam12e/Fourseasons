@@ -3,7 +3,7 @@ import type { EngineState } from '../types';
 import type { InvAlert, InvRow } from '../inventory/types';
 import type { UiCommand } from '../background/messages';
 import { isArabicName } from '../inventory/arabic';
-import { KV_INV_BASE, KV_INV_IMPORT } from '../storage/database/keys';
+import { KV_INV_DOWNLOAD, KV_INV_IMPORT } from '../storage/database/keys';
 import { getRepo } from '../hooks/useFolder';
 import { Badge, Icon, formatTime } from '../components/ui';
 
@@ -80,7 +80,7 @@ function EditCell({
   };
   return (
     <input
-      className={`cell-input ${invalid ? 'invalid' : ''} ${wide ? 'wide' : ''}`}
+      className={`cell-input ${invalid ? 'invalid' : ''} ${wide ? 'wide' : ''} ${kind === 'number' ? 'qty' : ''}`}
       value={v}
       inputMode={kind === 'number' ? 'decimal' : undefined}
       dir={kind === 'number' || (!arabic && /^[\w\-. ]*$/.test(v)) ? 'ltr' : undefined}
@@ -129,12 +129,14 @@ export function InventoryPanel({ state, t, run, act, lang }: { state: EngineStat
     if (fileInput.current) fileInput.current.value = '';
   };
   const download = async () => {
+    // Built fresh from the table, so it always contains every addition and edit.
+    const info = await run<{ fileName: string; size: number }>({ type: 'invBuildDownload' });
     const repo = await getRepo();
-    const bytes = await repo.getKv<ArrayBuffer>(KV_INV_BASE);
+    const bytes = await repo.getKv<ArrayBuffer>(KV_INV_DOWNLOAD);
     if (!bytes) return;
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-    a.download = inv?.fileName ?? 'inventory.xlsx';
+    a.download = info.fileName;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
   };
@@ -187,7 +189,7 @@ export function InventoryPanel({ state, t, run, act, lang }: { state: EngineStat
               <Icon name="check" />
               {t('inv.saveNow')}
             </button>
-            <button className="btn" onClick={() => void download()}>
+            <button className="btn" onClick={() => act(download)}>
               <Icon name="external" />
               {t('inv.download')}
             </button>
@@ -268,6 +270,25 @@ export function InventoryPanel({ state, t, run, act, lang }: { state: EngineStat
       {current.length === 0 ? (
         <div className="empty">{t('inv.empty')}</div>
       ) : (
+        <>
+        <div className="inv-legend">
+          <span>
+            <i className="l-wa" />
+            {t('inv.legend.whatsapp')}
+          </span>
+          <span>
+            <i className="l-manual" />
+            {t('inv.legend.manual')}
+          </span>
+          <span>
+            <i className="l-file" />
+            {t('inv.legend.file')}
+          </span>
+          <span>
+            <i className="l-noname" />
+            {t('inv.legend.noName')}
+          </span>
+        </div>
         <div className="table-wrap">
           <table className="inv-table">
             <thead>
@@ -285,7 +306,7 @@ export function InventoryPanel({ state, t, run, act, lang }: { state: EngineStat
             </thead>
             <tbody>
               {current.map((r) => (
-                <tr key={r.id} className={!r.name ? 'needs-name' : ''}>
+                <tr key={r.id} className={`${!r.name ? 'needs-name' : ''} src-${r.sources.length ? 'whatsapp' : r.origin}`}>
                   <td className="ltr muted">{r.excelRow}</td>
                   <td>
                     <Thumb imageKey={r.imageKey} />
@@ -330,6 +351,7 @@ export function InventoryPanel({ state, t, run, act, lang }: { state: EngineStat
             </tbody>
           </table>
         </div>
+        </>
       )}
       {pages > 1 && (
         <div className="row" style={{ justifyContent: 'center', marginTop: 10 }}>

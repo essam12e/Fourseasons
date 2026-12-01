@@ -272,6 +272,20 @@ print(json.dumps({'rows': rows, 'pics': pics, 'rtl': ws.sheet_view.rightToLeft, 
   await dash.waitForSelector('table.inv-table');
   await dash.waitForTimeout(800);
   await dash.screenshot({ path: join(shots, 'inventory-ar.png'), fullPage: true });
+  // "Download a copy" from the UI must contain the WhatsApp additions.
+  const [download] = await Promise.all([dash.waitForEvent('download'), dash.click('text=تنزيل نسخة')]);
+  const dlPath = join(shots, 'downloaded-copy.xlsx');
+  await download.saveAs(dlPath);
+  const dl = execFileSync('python3', ['-I', '-c', `
+import sys, openpyxl
+ws = openpyxl.load_workbook(sys.argv[1]).active
+print(';'.join(f"{ws.cell(r,3).value}={ws.cell(r,6).value}" for r in range(4, ws.max_row+1) if ws.cell(r,3).value is not None))
+`, dlPath]).toString();
+  assert(dl.includes('7392-205-2=13') && dl.includes('186-3=6') && dl.includes('179=26'), `downloaded copy contains the additions (${dl.trim().slice(0, 120)}…)`);
+  await dash.emulateMedia({ colorScheme: 'dark' });
+  await dash.waitForTimeout(1200); // let the 150 ms colour transitions finish
+  await dash.screenshot({ path: join(shots, 'inventory-dark.png'), fullPage: true });
+  await dash.emulateMedia({ colorScheme: 'light' });
   await dash.click('text=تنبيهات الجرد');
   await dash.waitForTimeout(500);
   await dash.screenshot({ path: join(shots, 'inventory-alerts-ar.png'), fullPage: true });

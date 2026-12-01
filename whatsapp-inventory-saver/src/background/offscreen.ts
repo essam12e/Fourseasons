@@ -11,7 +11,7 @@ import { DEFAULT_SETTINGS, type Settings } from '../types';
 import { errorMessage } from '../utils/logger';
 import { Engine, KV_DIR_HANDLE } from './engine';
 import { MediaPipeEmbedder, makeThumbnail } from '../inventory/browser-media';
-import { KV_INV_IMPORT } from '../storage/database/keys';
+import { KV_INV_DOWNLOAD, KV_INV_IMPORT } from '../storage/database/keys';
 import { UI_PORT_NAME, type RuntimeMessage, type UiCommand, type UiPortMessage, type UiResponse } from './messages';
 
 const uiPorts = new Set<chrome.runtime.Port>();
@@ -157,6 +157,11 @@ async function handleCommand(engine: Engine, repo: Repository, c: UiCommand): Pr
       return engine.inventory.resolveAlert(c.id, c.action);
     case 'invExport':
       return engine.inventory.exportNow();
+    case 'invBuildDownload': {
+      const { bytes, fileName } = await engine.inventory.buildWorkbook();
+      await repo.setKv(KV_INV_DOWNLOAD, bytes.slice().buffer);
+      return { fileName, size: bytes.length };
+    }
     case 'auditStart':
       return engine.startAudit();
     case 'auditStop':

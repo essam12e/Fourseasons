@@ -262,6 +262,30 @@ describe('Excel file', () => {
     expect(book.getCell(rowsBySku(h, '3131')[0]!.excelRow, 3)).toBe(3131);
   });
 
+  it('"download a copy" always contains every addition and edit, even when saving to the folder is blocked', async () => {
+    const { wa, h, bridge, dir } = await setup();
+    await exported(h, dir);
+    // Block folder saves: the file was edited outside the tool.
+    const edited = await XlsxBook.load(dir.files.get(FILE)!);
+    edited.setCell(4, 7, 'تعديل خارجي');
+    dir.files.set(FILE, await edited.save());
+    await bridge.deliver(wa.addMessage(CHAT, { caption: 'رقم الصنف 7084-3 العدد 1013', image: jpeg(60) }));
+    await settle(h);
+    const row = rowsBySku(h, '7084-3')[0]!;
+    await h.engine.inventory.updateRow(row.id!, { name: 'ميداليات كرة يد برونزي' });
+    await h.engine.inventory.updateRow(rowsBySku(h, '8122')[0]!.id!, { qty: 99 });
+    await h.engine.inventory.exportNow();
+    expect(openAlerts(h, 'external-change')).toHaveLength(1);
+
+    const { bytes } = await h.engine.inventory.buildWorkbook();
+    const book = await XlsxBook.load(bytes);
+    expect(book.getCell(row.excelRow, 3)).toBe('7084-3');
+    expect(book.getCell(row.excelRow, 4)).toBe('ميداليات كرة يد برونزي');
+    expect(book.getCell(row.excelRow, 6)).toBe(1013);
+    expect(book.getCell(4, 6)).toBe(99);
+    expect((await book.images()).some((i) => i.row === row.excelRow)).toBe(true);
+  });
+
   it('editor: add, edit and delete rows', async () => {
     const { h, dir } = await setup();
     const added = await h.engine.inventory.addRow({ sku: 'Y035', name: 'مثلث بلياردو', qty: 8 });

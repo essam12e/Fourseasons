@@ -768,13 +768,64 @@ export class InventoryManager {
     return this.exporting;
   }
 
+  /**
+   * Write every ledger row (values, sequence numbers, new pictures) and pending
+   * row deletions into a workbook. Used both for the file in the folder and for
+   * "download a copy", so both always contain all additions and edits.
+   */
+  private async applyLedger(book: XlsxBook): Promise<InvRow[]> {
+    const { cols } = this.meta.layout!;
+    for (const r of this.meta.pendingClears) {
+      if ([...this.rows.values()].some((x) => x.excelRow === r)) continue;
+      for (const k of ['barcode', 'sku', 'name', 'unit', 'qty', 'notes'] as const) if (cols[k]) book.setCell(r, cols[k]!, null);
+      if (cols.image) await book.removeImagesAt(r, cols.image);
+    }
+    const rows = this.listRows();
+    const withNewImage: InvRow[] = [];
+    const picturedRows = cols.image ? new Set((await book.images()).filter((i) => i.col === cols.image).map((i) => i.row)) : new Set<number>();
+    for (const row of rows) {
+      const r = row.excelRow;
+      if (cols.sku) book.setCell(r, cols.sku, cellValue(row.sku, book.getCell(r, cols.sku)));
+      if (cols.barcode) book.setCell(r, cols.barcode, cellValue(row.barcode, book.getCell(r, cols.barcode)));
+      if (cols.name) book.setCell(r, cols.name, row.name === '' ? null : row.name);
+      if (cols.unit) book.setCell(r, cols.unit, row.unit === '' ? null : row.unit);
+      if (cols.notes) book.setCell(r, cols.notes, row.notes === '' ? null : row.notes);
+      if (cols.qty) book.setCell(r, cols.qty, row.qty);
+      if (cols.seq && book.getText(r, cols.seq) === '') {
+        const prev = [...rows].reverse().find((x) => x.excelRow < r && x.seq !== null && x.seq !== undefined && /^\d+$/.test(String(x.seq)));
+        const seq = (prev ? Number(prev.seq) : 0) + 1;
+        book.setCell(r, cols.seq, seq);
+        row.seq = seq;
+      }
+      // Add the picture when this workbook does not have one in that cell yet.
+      if (row.imageKey && cols.image && !picturedRows.has(r)) {
+        const img = await this.deps.repo.db.get('invImages', row.imageKey);
+        if (img) {
+          await book.addImage(r, cols.image, new Uint8Array(img.bytes), img.mime === 'image/png' ? 'png' : 'jpeg', { width: img.width, height: img.height });
+          picturedRows.add(r);
+          withNewImage.push(row);
+        }
+      }
+    }
+    return withNewImage;
+  }
+
+  /** Fresh workbook with everything in the ledger, independent of the folder (for "download a copy"). */
+  async buildWorkbook(): Promise<{ bytes: Uint8Array; fileName: string }> {
+    if (!this.meta.configured || !this.meta.layout) throw new InventoryError('not_configured');
+    const base = await this.deps.repo.getKv<ArrayBuffer>(KV_INV_BASE);
+    if (!base) throw new InventoryError('no_base');
+    const book = await XlsxBook.load(new Uint8Array(base));
+    await this.applyLedger(book);
+    return { bytes: await book.save(), fileName: this.meta.fileName };
+  }
+
   private async doExport(): Promise<void> {
     const dir = this.deps.getDirectory();
     if (!dir) {
       this.exportError = 'folder';
       return;
     }
-    const layout = this.meta.layout!;
     const base = await this.deps.repo.getKv<ArrayBuffer>(KV_INV_BASE);
     if (!base) {
       this.exportError = 'no_base';
@@ -789,36 +840,7 @@ export class InventoryManager {
         return;
       }
       const book = await XlsxBook.load(new Uint8Array(base));
-      const { cols } = layout;
-      for (const r of this.meta.pendingClears) {
-        if ([...this.rows.values()].some((x) => x.excelRow === r)) continue;
-        for (const k of ['barcode', 'sku', 'name', 'unit', 'qty', 'notes'] as const) if (cols[k]) book.setCell(r, cols[k]!, null);
-        if (cols.image) await book.removeImagesAt(r, cols.image);
-      }
-      const rows = this.listRows();
-      const withNewImage: InvRow[] = [];
-      for (const row of rows) {
-        const r = row.excelRow;
-        if (cols.sku) book.setCell(r, cols.sku, cellValue(row.sku, book.getCell(r, cols.sku)));
-        if (cols.barcode) book.setCell(r, cols.barcode, cellValue(row.barcode, book.getCell(r, cols.barcode)));
-        if (cols.name) book.setCell(r, cols.name, row.name === '' ? null : row.name);
-        if (cols.unit) book.setCell(r, cols.unit, row.unit === '' ? null : row.unit);
-        if (cols.notes) book.setCell(r, cols.notes, row.notes === '' ? null : row.notes);
-        if (cols.qty) book.setCell(r, cols.qty, row.qty);
-        if (cols.seq && book.getText(r, cols.seq) === '') {
-          const prev = [...rows].reverse().find((x) => x.excelRow < r && x.seq !== null && x.seq !== undefined && /^\d+$/.test(String(x.seq)));
-          const seq = (prev ? Number(prev.seq) : 0) + 1;
-          book.setCell(r, cols.seq, seq);
-          row.seq = seq;
-        }
-        if (!row.excelHasImage && row.imageKey && cols.image) {
-          const img = await this.deps.repo.db.get('invImages', row.imageKey);
-          if (img) {
-            await book.addImage(r, cols.image, new Uint8Array(img.bytes), img.mime === 'image/png' ? 'png' : 'jpeg', { width: img.width, height: img.height });
-            withNewImage.push(row);
-          }
-        }
-      }
+      const withNewImage = await this.applyLedger(book);
       if (!book.changed && onDisk) {
         this.exportError = undefined;
         return;

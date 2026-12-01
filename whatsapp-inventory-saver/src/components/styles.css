@@ -2,9 +2,9 @@
   --bg: #f4f6f5;
   --surface: #ffffff;
   --surface-2: #f8faf9;
-  --border: #e3e8e6;
+  --border: #d3ddd9;
   --text: #142420;
-  --muted: #5d6f6a;
+  --muted: #465953;
   --brand: #0f7a5c;
   --brand-2: #0b5e47;
   --brand-soft: #e3f3ed;
@@ -24,24 +24,24 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0f1614;
-    --surface: #16201d;
-    --surface-2: #1b2723;
-    --border: #26342f;
-    --text: #e6eeeb;
-    --muted: #93a6a0;
-    --brand: #3ccf9b;
-    --brand-2: #2fb585;
-    --brand-soft: #173a2e;
-    --success: #4cd39f;
-    --success-soft: #153328;
-    --warning: #f3b552;
-    --warning-soft: #3a2d14;
-    --danger: #ff8379;
-    --danger-soft: #3d1c1a;
-    --info: #86b1f2;
-    --info-soft: #1b2a40;
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --bg: #0b1210;
+    --surface: #131d1a;
+    --surface-2: #1b2824;
+    --border: #34483f;
+    --text: #f1f6f4;
+    --muted: #b6c6c0;
+    --brand: #3ddc97;
+    --brand-2: #2bc483;
+    --brand-soft: #12392b;
+    --success: #4ee6a3;
+    --success-soft: #11382a;
+    --warning: #fcc451;
+    --warning-soft: #3e2f0b;
+    --danger: #ff7d71;
+    --danger-soft: #45201c;
+    --info: #8dbcff;
+    --info-soft: #172b49;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
     color-scheme: dark;
   }
 }
@@ -190,3 +190,41 @@ html[dir='rtl'] .card h2 { letter-spacing: 0; text-transform: none; font-size: 1
 .thumb.empty { background: repeating-linear-gradient(45deg, var(--surface-2), var(--surface-2) 6px, var(--border) 6px, var(--border) 7px); }
 .tag { display: inline-block; margin-top: 2px; font-size: 11px; color: var(--info); background: var(--info-soft); border-radius: 6px; padding: 0 6px; }
 .alert-item { align-items: flex-start; }
+
+/* ---- contrast: inventory table ---- */
+.inv-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--text); margin: 0 0 8px; }
+.inv-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.inv-legend i { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
+.inv-legend .l-wa { background: var(--success); }
+.inv-legend .l-manual { background: var(--info); }
+.inv-legend .l-file { background: var(--border); }
+.inv-legend .l-noname { background: var(--warning); }
+.inv-table th { background: var(--brand-soft); color: var(--text); font-weight: 700; font-size: 13px; border-bottom: 2px solid var(--brand); }
+.inv-table tbody tr:nth-child(even) td { background: var(--surface-2); }
+.inv-table tbody tr:hover td { background: color-mix(in srgb, var(--brand-soft) 60%, var(--surface)); }
+.inv-table tr.src-whatsapp td:first-child { box-shadow: inset -4px 0 0 var(--success); }
+.inv-table tr.src-manual td:first-child { box-shadow: inset -4px 0 0 var(--info); }
+html[dir='ltr'] .inv-table tr.src-whatsapp td:first-child { box-shadow: inset 4px 0 0 var(--success); }
+html[dir='ltr'] .inv-table tr.src-manual td:first-child { box-shadow: inset 4px 0 0 var(--info); }
+.inv-table tr.needs-name td,
+.inv-table tbody tr.needs-name:nth-child(even) td { background: var(--warning-soft); }
+.inv-table tr.needs-name td:first-child { box-shadow: inset -4px 0 0 var(--warning); }
+.inv-table td { color: var(--text); }
+.inv-table .muted { color: var(--muted); font-weight: 600; }
+.cell-input { border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+.cell-input:hover { border-color: var(--muted); }
+.cell-input.qty { font-weight: 700; font-size: 14px; text-align: center; max-width: 100px; }
+.cell-input::placeholder, .input::placeholder { color: var(--muted); opacity: 0.85; }
+.tag { color: var(--info); background: var(--info-soft); font-weight: 600; }
+.badge.info { font-weight: 700; }
+.tab { color: var(--muted); }
+.tab.active { color: var(--brand); }
+.btn { color: var(--text); }
+.btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
+.item { background: var(--surface-2); border-color: var(--border); }
+.hint, .meta, .item .meta { color: var(--muted); }
+
+/* Dark-mode overrides must come last to win over the base rules above. */
+@media (prefers-color-scheme: dark) {
+  .btn.primary, .btn.primary:hover:not(:disabled), .segmented button.active { color: #04170f; }
+}

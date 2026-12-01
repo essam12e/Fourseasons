@@ -27,6 +27,7 @@ export type UiCommand =
   | { type: 'invDeleteRow'; id: number }
   | { type: 'invResolveAlert'; id: number; action: string }
   | { type: 'invExport' }
+  | { type: 'invBuildDownload' }
   | { type: 'auditStart' }
   | { type: 'auditStop' }
   | { type: 'clearLogs' };
