@@ -107,6 +107,7 @@ export const ar = {
   'settings.scroll.delay': 'التأخير بين الدفعات (مللي ثانية)',
   'settings.scroll.maxBatch': 'أكبر دفعة تمرير',
   'settings.scroll.maxRetries': 'الحد الأقصى لإعادة المحاولة',
+  'settings.privacy.basic': 'الخصوصية: كل المعالجة تتم على جهازك. لا خوادم، لا تحليلات، لا إنترنت.',
   'settings.privacy': 'الخصوصية: كل المعالجة تتم على جهازك، بدون خوادم أو تحليلات. فقط عند ضغطك «بحث بالإنترنت» تُرسل صورة ذلك المنتج إلى Google Lens.',
 
   'review.empty': 'لا توجد صور تحتاج مراجعة. (الصور العشوائية بدون رقم صنف وعدد يتم تجاهلها ولا تُحفظ)',
@@ -478,6 +479,7 @@ export const en: Record<StringKey, string> = {
   'settings.scroll.delay': 'Delay between batches (ms)',
   'settings.scroll.maxBatch': 'Max scroll batch',
   'settings.scroll.maxRetries': 'Max retries',
+  'settings.privacy.basic': 'Privacy: everything is processed on your device. No servers, no analytics, no internet.',
   'settings.privacy': 'Privacy: everything is processed on your device, no servers or analytics. Only when you press "Search the internet" is that product picture sent to Google Lens.',
 
   'review.empty': 'Nothing needs review.',

@@ -12,7 +12,11 @@ const pkg = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8'))
  */
 export default defineConfig({
   plugins: [react()],
-  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+    // WIS_EDITION=basic → images only (no inventory / Excel / image search).
+    __INVENTORY__: JSON.stringify(process.env.WIS_EDITION !== 'basic'),
+  },
   base: '',
   build: {
     outDir: 'dist',

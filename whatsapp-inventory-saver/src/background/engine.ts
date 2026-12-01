@@ -76,6 +76,8 @@ export interface EngineEnv {
   /** Debounce of automatic backups (ms). */
   backupDelayMs?: number;
   appVersion?: string;
+  /** false = basic edition: save pictures only (no inventory sheet / Excel). */
+  inventoryEnabled?: boolean;
 }
 
 interface ScanJob {
@@ -165,7 +167,7 @@ export class Engine {
     for (const t of await this.repo.getTasksByStatus('pending')) {
       this.queue.enqueue(t.msgId, t.timestamp, t.order ?? 0, t.nextAttemptAt ?? 0);
     }
-    await this.inventory.init();
+    if (this.env.inventoryEnabled !== false) await this.inventory.init();
     await this.backup.detect();
     await this.reparseReviewQueue();
     const lastJob = await this.repo.getKv<ScanJob>(KV_SCAN_JOB);
@@ -537,6 +539,7 @@ export class Engine {
 
   /** Count a settled image message (saved / duplicate / conflict) into the Excel ledger. */
   private async countIntoInventory(msgId: string, captionOverride?: string): Promise<string | null> {
+    if (this.env.inventoryEnabled === false) return null;
     try {
       const t = await this.repo.getTask(msgId);
       if (!t?.sku || !['completed', 'duplicate', 'conflict'].includes(t.status)) return null;

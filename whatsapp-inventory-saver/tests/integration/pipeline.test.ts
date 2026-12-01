@@ -418,3 +418,23 @@ describe('historical scan', () => {
     await waitFor(() => h.logCodes().includes('log.scanDone'), 2000, 'scanDone log');
   });
 });
+
+describe('basic edition (images only)', () => {
+  it('saves pictures exactly as before and writes no inventory / Excel at all', async () => {
+    const { wa, dir, db } = setup();
+    const h = await bootEngine(db, dir, {}, { inventoryEnabled: false });
+    await h.engine.start();
+    const bridge = await connectWhatsApp(h.engine, wa, CHAT);
+    await bridge.deliverBatch([
+      wa.addMessage(CHAT, { caption: 'رقم الصنف 7392-205-2 العدد 6', image: jpeg(1) }),
+      wa.addMessage(CHAT, { caption: 'رقم الصنف 7095 -1 العدد 5', image: jpeg(2) }),
+      wa.addMessage(CHAT, { caption: 'رقم الصنف 4040', image: jpeg(3) }), // no count → review
+      wa.addMessage(CHAT, { caption: 'صورة عشوائية', image: jpeg(4) }), // random → ignored
+    ]);
+    await settle(h);
+    expect(dir.names()).toEqual(['7095-1.jpg', '7392-205-2.jpg']);
+    expect(await h.repo.db.count('invRows')).toBe(0);
+    expect(h.engine.getState().inventory!.configured).toBe(false);
+    expect(h.engine.state.stats).toMatchObject({ saved: 2, missingSku: 1 });
+  });
+});

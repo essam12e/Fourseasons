@@ -48,7 +48,8 @@ const booted: Promise<{ engine: Engine; repo: Repository }> = (async () => {
     repo,
     loadDirectory: async () => (await repo.getKv<DirectoryHandleLike>(KV_DIR_HANDLE)) ?? null,
     emit: (m) => (m.kind === 'engine.state' ? toUi({ kind: 'state', state: m.state }) : toUi({ kind: 'log', entry: m.entry })),
-    embedder: new MediaPipeEmbedder(chrome.runtime.getURL('vendor/mediapipe/wasm'), chrome.runtime.getURL('models/mobilenet_v3_large_embedder.tflite')),
+    inventoryEnabled: __INVENTORY__,
+    embedder: __INVENTORY__ ? new MediaPipeEmbedder(chrome.runtime.getURL('vendor/mediapipe/wasm'), chrome.runtime.getURL('models/mobilenet_v3_large_embedder.tflite')) : null,
     thumbnail: (bytes) => makeThumbnail(bytes, 320),
     appVersion: __APP_VERSION__, // offscreen documents have no chrome.runtime.getManifest()
   });

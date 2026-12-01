@@ -78,7 +78,7 @@ export function Dashboard() {
       </header>
 
       <BackupBanner state={state} t={t} run={run} act={act} />
-      <ExcelStatusBanner state={state} t={t} run={run} act={act} />
+      {__INVENTORY__ && <ExcelStatusBanner state={state} t={t} run={run} act={act} />}
       {fs.status === 'permission-required' && (
         <div className="banner warning">
           <span className="grow">{t('banner.folderPermission')}</span>
@@ -283,8 +283,12 @@ export function Dashboard() {
           {(
             [
               ['activity', 0],
-              ['inventory', state.inventory?.needName ?? 0],
-              ['invAlerts', state.inventory?.openAlerts ?? 0],
+              ...((__INVENTORY__
+                ? [
+                    ['inventory', state.inventory?.needName ?? 0],
+                    ['invAlerts', state.inventory?.openAlerts ?? 0],
+                  ]
+                : []) as [Tab, number][]),
               ['review', state.stats.missingSku],
               ['conflicts', state.stats.conflicts],
               ['failed', state.stats.failed],
@@ -316,8 +320,8 @@ export function Dashboard() {
             <LogList logs={logs} t={t} />
           </>
         )}
-        {tab === 'inventory' && <InventoryPanel state={state} t={t} run={run} act={act} lang={settings.language} />}
-        {tab === 'invAlerts' && <InventoryAlertsPanel state={state} t={t} run={run} act={act} />}
+        {__INVENTORY__ && tab === 'inventory' && <InventoryPanel state={state} t={t} run={run} act={act} lang={settings.language} />}
+        {__INVENTORY__ && tab === 'invAlerts' && <InventoryAlertsPanel state={state} t={t} run={run} act={act} />}
         {tab === 'review' && <ReviewPanel t={t} refreshKey={statsKey} act={act} run={run} />}
         {tab === 'conflicts' && <ConflictsPanel t={t} refreshKey={statsKey} act={act} run={run} dir={folder.handle} />}
         {tab === 'failed' && <FailedPanel t={t} refreshKey={statsKey} act={act} run={run} />}
@@ -334,7 +338,7 @@ export function Dashboard() {
       </section>
 
       <p className="hint" style={{ textAlign: 'center', marginTop: 16 }}>
-        {t('settings.privacy')}
+        {t(__INVENTORY__ ? 'settings.privacy' : 'settings.privacy.basic')}
       </p>
       {toast && <div className="toast">{toast}</div>}
     </div>

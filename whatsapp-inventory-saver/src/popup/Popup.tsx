@@ -52,7 +52,7 @@ export function Popup() {
             <Stat label={t('stats.duplicates')} value={state.stats.duplicates} />
             <Stat label={t('stats.missingSku')} value={state.stats.missingSku} tone={state.stats.missingSku ? 'warning' : undefined} />
           </div>
-          {(state.inventory?.openAlerts ?? 0) > 0 && (
+          {__INVENTORY__ && (state.inventory?.openAlerts ?? 0) > 0 && (
             <div className="banner warning">
               <span className="grow">
                 {t('tab.invAlerts')}: {state.inventory!.openAlerts}

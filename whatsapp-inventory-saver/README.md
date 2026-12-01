@@ -12,7 +12,7 @@ Everything runs locally. There are no servers, no AI, no analytics and no user a
 
 ## التثبيت (بالعربية)
 
-1. فك ضغط الملف `whatsapp-inventory-saver-v1.3.2.zip` في مجلد دائم على جهازك (لا تحذفه بعد التثبيت).
+1. فك ضغط الملف `whatsapp-inventory-saver-v1.3.3.zip` في مجلد دائم على جهازك (لا تحذفه بعد التثبيت).
 2. افتح Chrome واذهب إلى `chrome://extensions`.
 3. فعّل **وضع المطوّر (Developer mode)** من أعلى اليمين.
 4. اضغط **تحميل إضافة غير مضغوطة (Load unpacked)** واختر المجلد الذي فككته (المجلد الذي يحتوي `manifest.json`).
@@ -110,6 +110,17 @@ The extension keeps an inventory ledger. It imports the user's workbook and dete
 - **Audit:** walks the open chat forward from the first visible message.
 
 Third-party components: WA-JS (Apache-2.0), MediaPipe Tasks Vision and its model (Apache-2.0), JSZip (MIT/GPLv3 dual, used under MIT), @xmldom/xmldom (MIT).
+
+## النسخة الأساسية (حفظ الصور فقط)
+`whatsapp-inventory-saver-basic-v1.3.3.zip`: الفكرة الأساسية فقط.
+- تحفظ صور المنتجات باسم رقم الصنف، وفقط الصور التي في رسالتها رقم الصنف والعدد.
+- لا تكرار، وتكمل من آخر نقطة بعد إعادة التشغيل.
+- بدون جدول الجرد أو ملف Excel أو البحث بالصورة أو بالإنترنت.
+- تُبنى بالأمر `npm run build:basic`.
+
+ملاحظات:
+- تستخدم نفس البيانات المحفوظة، فلا تُحمّل الصور المحفوظة سابقًا من جديد إذا ثبّتها في نفس مجلد الإضافة.
+- لا تكتب على ملف Excel أبدًا.
 
 ---
 
