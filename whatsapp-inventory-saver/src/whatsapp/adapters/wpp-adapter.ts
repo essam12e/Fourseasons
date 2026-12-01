@@ -106,6 +106,24 @@ export class WppAdapter {
     return raw.map(normalizeWppMessage).filter((m): m is WaMessage => !!m && m.chatId === chatId);
   }
 
+  /**
+   * Oldest message WhatsApp has loaded for a chat. After the user scrolls up to
+   * the start point, WhatsApp has loaded the chat from there, so this is the
+   * top of what the user sees (independent of WhatsApp's page markup).
+   */
+  oldestLoadedMessage(chatId: string): WaMessage | null {
+    try {
+      const W = wpp();
+      const chat = W.chat.get?.(chatId) ?? W.whatsapp?.ChatStore?.get?.(chatId);
+      const msgs: any[] = chat?.msgs?.getModelsArray?.() ?? chat?.msgs?.models ?? [];
+      const normalized = msgs.map(normalizeWppMessage).filter((m): m is WaMessage => !!m && m.chatId === chatId);
+      normalized.sort((a, b) => a.timestamp - b.timestamp);
+      return normalized[0] ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   async getMessage(msgId: string): Promise<WaMessage | null> {
     try {
       return normalizeWppMessage(await wpp().chat.getMessageById(msgId));

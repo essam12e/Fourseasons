@@ -47,7 +47,7 @@ describe('end-to-end pipeline with the realistic dataset', () => {
     // While Chrome was closed, two more product photos arrived.
     const late1 = wa.addMessage(CHAT, { caption: 'رقم الصنف ١٨٣ العدد ٥', image: jpeg(50) });
     wa.addMessage(CHAT, { text: 'thanks' });
-    const late2 = wa.addMessage(CHAT, { caption: 'SKU 184', image: png(51) });
+    const late2 = wa.addMessage(CHAT, { caption: 'SKU 184 العدد 1', image: png(51) });
 
     h = await bootEngine(db, dir); // Chrome restarted
     expect(h.engine.state.monitoring).toBe('running'); // configuration restored
@@ -70,7 +70,7 @@ describe('end-to-end pipeline with the realistic dataset', () => {
     const h = await bootEngine(db, dir);
     await h.engine.start();
     const bridge = await connectWhatsApp(h.engine, wa, CHAT);
-    const m = wa.addMessage(CHAT, { caption: 'SKU 500', image: jpeg(1) });
+    const m = wa.addMessage(CHAT, { caption: 'SKU 500 العدد 1', image: jpeg(1) });
     await bridge.deliver(m);
     await bridge.deliver(m);
     await h.engine.ingest([m, m], 'live');
@@ -85,13 +85,13 @@ describe('end-to-end pipeline with the realistic dataset', () => {
     const h = await bootEngine(db, dir);
     await h.engine.start();
     const bridge = await connectWhatsApp(h.engine, wa, CHAT);
-    const a = wa.addMessage(CHAT, { caption: 'SKU 179', image: jpeg(7) });
+    const a = wa.addMessage(CHAT, { caption: 'SKU 179 العدد 1', image: jpeg(7) });
     await bridge.deliver(a);
     await settle(h);
-    const b = wa.addMessage(CHAT, { caption: 'رقم الصنف 179', image: jpeg(7) }); // forwarded again, no hash
+    const b = wa.addMessage(CHAT, { caption: 'رقم الصنف 179 العدد 1', image: jpeg(7) }); // forwarded again, no hash
     await bridge.deliver(b);
     await settle(h);
-    const c = wa.addMessage(CHAT, { caption: 'Item No: 179', image: jpeg(7), mediaHash: await sha256Hex(jpeg(7)) });
+    const c = wa.addMessage(CHAT, { caption: 'Item No: 179 العدد 1', image: jpeg(7), mediaHash: await sha256Hex(jpeg(7)) });
     await bridge.deliver(c);
     await settle(h);
 
@@ -120,7 +120,7 @@ describe('end-to-end pipeline with the realistic dataset', () => {
     expect(h.engine.state.stats.conflicts).toBe(1);
 
     // 'keep' leaves the file alone
-    const m2 = wa.addMessage(CHAT, { caption: 'SKU 179', image: png(3) });
+    const m2 = wa.addMessage(CHAT, { caption: 'SKU 179 العدد 1', image: png(3) });
     await bridge.deliver(m2);
     await settle(h);
     await h.engine.resolveConflict(m2.id, 'keep');
@@ -145,7 +145,8 @@ describe('end-to-end pipeline with the realistic dataset', () => {
     await bridge.deliverBatch([noSku, ambiguous, empty]);
     await settle(h);
     expect(dir.names()).toEqual([]);
-    expect(h.engine.state.stats.missingSku).toBe(3);
+    expect(h.engine.state.stats.missingSku).toBe(2); // the empty caption is a random picture → ignored
+    expect((await h.repo.getTask(empty.id))?.status).toBe('ignored');
     expect((await h.repo.getTask(ambiguous.id))?.skuFailure).toBe('ambiguous');
     expect(wa.totalDownloads()).toBe(0); // nothing downloaded without a SKU
 
@@ -184,13 +185,13 @@ describe('end-to-end pipeline with the realistic dataset', () => {
     const h = await bootEngine(db, dir);
     await h.engine.start();
     const bridge = await connectWhatsApp(h.engine, wa, CHAT);
-    await bridge.deliver(wa.addMessage(OTHER, { caption: 'SKU 1', image: jpeg(1) }));
+    await bridge.deliver(wa.addMessage(OTHER, { caption: 'SKU 1 العدد 1', image: jpeg(1) }));
     await settle(h);
     expect(dir.names()).toEqual([]);
 
     await h.engine.onSettingsChanged({ ...h.engine.state.settings, mode: 'selected', selectedChats: [{ id: OTHER, name: 'Family', isGroup: false }] });
-    await bridge.deliver(wa.addMessage(OTHER, { caption: 'SKU 2', image: jpeg(2) }));
-    await bridge.deliver(wa.addMessage(CHAT, { caption: 'SKU 3', image: jpeg(3) }));
+    await bridge.deliver(wa.addMessage(OTHER, { caption: 'SKU 2 العدد 1', image: jpeg(2) }));
+    await bridge.deliver(wa.addMessage(CHAT, { caption: 'SKU 3 العدد 1', image: jpeg(3) }));
     await settle(h);
     expect(dir.names()).toEqual(['2.jpg']);
   });
@@ -202,7 +203,7 @@ describe('reliability', () => {
     const h = await bootEngine(db, dir);
     await h.engine.start();
     const bridge = await connectWhatsApp(h.engine, wa, CHAT);
-    const m = wa.addMessage(CHAT, { caption: 'SKU 179', image: jpeg(1) });
+    const m = wa.addMessage(CHAT, { caption: 'SKU 179 العدد 1', image: jpeg(1) });
     wa.failures.set(m.id, { count: 4, error: 'net::ERR_CONNECTION_RESET' });
     await bridge.deliver(m);
     await settle(h);
@@ -211,7 +212,7 @@ describe('reliability', () => {
     expect(h.logCodes()).toContain('log.retryScheduled');
 
     // write failure mid-way → retried, still exactly one file
-    const m2 = wa.addMessage(CHAT, { caption: 'SKU 180', image: jpeg(2) });
+    const m2 = wa.addMessage(CHAT, { caption: 'SKU 180 العدد 1', image: jpeg(2) });
     dir.failNextWrite = new Error('disk I/O error');
     await bridge.deliver(m2);
     await settle(h);
@@ -223,7 +224,7 @@ describe('reliability', () => {
     const h = await bootEngine(db, dir, { maxAttempts: 2 });
     await h.engine.start();
     const bridge = await connectWhatsApp(h.engine, wa, CHAT);
-    const m = wa.addMessage(CHAT, { caption: 'SKU 77', image: jpeg(1) });
+    const m = wa.addMessage(CHAT, { caption: 'SKU 77 العدد 1', image: jpeg(1) });
     wa.media.set(m.id, new TextEncoder().encode('<html>media expired</html>'));
     await bridge.deliver(m);
     await settle(h);
@@ -240,8 +241,8 @@ describe('reliability', () => {
   it('reconciles tasks interrupted by browser termination mid-download and mid-write (9, 10)', async () => {
     const { wa, dir, db } = setup();
     const h = await bootEngine(db, dir);
-    const a = wa.addMessage(CHAT, { caption: 'SKU 1', image: jpeg(1) });
-    const b = wa.addMessage(CHAT, { caption: 'SKU 2', image: jpeg(2) });
+    const a = wa.addMessage(CHAT, { caption: 'SKU 1 العدد 1', image: jpeg(1) });
+    const b = wa.addMessage(CHAT, { caption: 'SKU 2 العدد 1', image: jpeg(2) });
     await h.engine.ingest([a, b], 'live'); // monitoring stopped → recorded, not processed
     // Simulate the crash states.
     await h.repo.updateTask(a.id, { status: 'downloading', attempts: 1 });
@@ -267,7 +268,7 @@ describe('reliability', () => {
     await h.engine.start();
     const bridge = await connectWhatsApp(h.engine, wa, CHAT);
     dir.permission = 'prompt'; // Chrome dropped the permission (e.g. after restart)
-    const m = wa.addMessage(CHAT, { caption: 'SKU 179', image: jpeg(1) });
+    const m = wa.addMessage(CHAT, { caption: 'SKU 179 العدد 1', image: jpeg(1) });
     await bridge.deliver(m);
     await waitFor(() => h.engine.state.folder.status === 'permission-required', 5000, 'permission state');
     await new Promise((r) => setTimeout(r, 30));
@@ -289,7 +290,7 @@ describe('reliability', () => {
     expect(h.engine.state.folder).toMatchObject({ status: 'permission-required', name: 'Inventory' });
     await h.engine.start();
     const bridge = await connectWhatsApp(h.engine, wa, CHAT);
-    await bridge.deliver(wa.addMessage(CHAT, { caption: 'SKU 9', image: jpeg(9) }));
+    await bridge.deliver(wa.addMessage(CHAT, { caption: 'SKU 9 العدد 1', image: jpeg(9) }));
     await new Promise((r) => setTimeout(r, 50));
     expect(dir.names()).toEqual([]);
     dir.permission = 'granted';
@@ -303,7 +304,7 @@ describe('reliability', () => {
     const h = await bootEngine(db, dir, { concurrency: 1 });
     await h.engine.start();
     const bridge = await connectWhatsApp(h.engine, wa, CHAT);
-    const msgs = [1, 2, 3].map((i) => wa.addMessage(CHAT, { caption: `SKU ${i}`, image: jpeg(i) }));
+    const msgs = [1, 2, 3].map((i) => wa.addMessage(CHAT, { caption: `SKU ${i} العدد 1`, image: jpeg(i) }));
     wa.failures.set(msgs[0]!.id, { count: 1, error: 'WhatsApp bridge disconnected' });
     h.engine.queue.pause('user');
     await bridge.deliverBatch(msgs);
@@ -336,15 +337,15 @@ describe('reliability', () => {
     const bridge = await connectWhatsApp(h.engine, wa, CHAT);
     const msgs = [];
     for (let i = 0; i < 10; i++) msgs.push(wa.addMessage(CHAT, { caption: `رقم الصنف ${300 + i} العدد ${i + 1}`, image: jpeg(i) }));
-    for (let i = 0; i < 5; i++) msgs.push(wa.addMessage(CHAT, { caption: `SKU ${300 + i}`, image: jpeg(i) })); // exact duplicates
-    msgs.push(wa.addMessage(CHAT, { caption: 'SKU 309', image: png(99) })); // same SKU, different image
+    for (let i = 0; i < 5; i++) msgs.push(wa.addMessage(CHAT, { caption: `SKU ${300 + i} العدد 1`, image: jpeg(i) })); // exact duplicates
+    msgs.push(wa.addMessage(CHAT, { caption: 'SKU 309 العدد 1', image: png(99) })); // same SKU, different image
     for (let i = 0; i < 4; i++) msgs.push(wa.addMessage(CHAT, { caption: 'صورة بدون رقم', image: jpeg(200 + i) }));
     await bridge.deliverBatch(msgs);
     await settle(h);
 
     expect(dir.names()).toEqual(Array.from({ length: 10 }, (_, i) => `${300 + i}.jpg`));
     expect(dir.writes).toBe(10);
-    expect(h.engine.state.stats).toMatchObject({ discovered: 20, saved: 10, duplicates: 5, conflicts: 1, missingSku: 4, failed: 0, pending: 0 });
+    expect(h.engine.state.stats).toMatchObject({ discovered: 16, saved: 10, duplicates: 5, conflicts: 1, missingSku: 0, failed: 0, pending: 0 }); // 4 random pictures ignored
   });
 });
 
@@ -352,7 +353,7 @@ describe('historical scan', () => {
   async function seedHistory(wa: FakeWhatsApp, n: number) {
     const images = [];
     for (let i = 0; i < n; i++) {
-      if (i % 3 === 0) images.push(wa.addMessage(CHAT, { caption: `SKU ${1000 + i}`, image: jpeg(i) }));
+      if (i % 3 === 0) images.push(wa.addMessage(CHAT, { caption: `SKU ${1000 + i} العدد 1`, image: jpeg(i) }));
       else wa.addMessage(CHAT, { text: `message ${i}` });
     }
     return images;

@@ -57,6 +57,8 @@ export interface MessageInput {
   /** SKU already validated by the image pipeline. */
   sku: string;
   hash?: string;
+  /** Count typed by the user when the caption has none. */
+  qtyOverride?: number;
   loadImage: () => Promise<Uint8Array | null>;
 }
 
@@ -293,6 +295,7 @@ export class InventoryManager {
     const parsed = parseInventoryCaption(m.caption);
     const sku = sanitizeSku(m.sku) ?? m.sku;
     const key = skuKey(sku);
+    if (m.qtyOverride !== undefined && !parsed.qty.ok) parsed.qty = { ok: true, qty: m.qtyOverride };
     const qty = parsed.qty.ok ? parsed.qty.qty : null;
 
     // 1) Already counted? Then only check it has not changed – never modify.

@@ -48,3 +48,24 @@ describe('WA-JS connection detection', () => {
     expect(a.connectionState()).toBe('loading');
   });
 });
+
+describe('audit start point via WA-JS (no dependence on page markup)', () => {
+  it('returns the oldest message WhatsApp has loaded for the open chat', () => {
+    const msg = (id: string, t: number, caption = '') => ({ id: { _serialized: `false_1@g.us_${id}`, remote: { _serialized: '1@g.us' }, fromMe: false }, t, type: 'image', caption });
+    g.window = {
+      WPP: {
+        isReady: true,
+        conn: {},
+        chat: { get: () => ({ msgs: { getModelsArray: () => [msg('B', 200), msg('A', 100, 'رقم الصنف 1 العدد 2'), msg('C', 300)] } }) },
+      },
+    };
+    g.document = { querySelector: () => null };
+    const a = new WppAdapter(() => {}, () => {}, () => {});
+    expect(a.oldestLoadedMessage('1@g.us')).toMatchObject({ id: 'false_1@g.us_A', timestamp: 100, caption: 'رقم الصنف 1 العدد 2' });
+  });
+  it('returns null instead of throwing when WA-JS internals are missing', () => {
+    g.window = { WPP: { isReady: true, conn: {}, chat: {} } };
+    g.document = { querySelector: () => null };
+    expect(new WppAdapter(() => {}, () => {}, () => {}).oldestLoadedMessage('1@g.us')).toBeNull();
+  });
+});

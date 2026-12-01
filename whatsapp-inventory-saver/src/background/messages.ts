@@ -16,7 +16,7 @@ export type UiCommand =
   | { type: 'scanResume' }
   | { type: 'scanStop' }
   | { type: 'retry'; msgId?: string }
-  | { type: 'assignSku'; msgId: string; sku: string }
+  | { type: 'assignSku'; msgId: string; sku: string; qty?: number | null }
   | { type: 'dismiss'; msgId: string }
   | { type: 'resolveConflict'; msgId: string; action: 'keep' | 'replace' }
   | { type: 'listChats' }

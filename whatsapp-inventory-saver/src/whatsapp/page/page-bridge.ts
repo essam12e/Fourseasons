@@ -11,7 +11,7 @@ import { errorMessage } from '../../utils/logger';
 import { DomAdapter } from '../adapters/dom-adapter';
 import { DomScrollTarget } from '../adapters/dom-scroll-target';
 import { WppAdapter } from '../adapters/wpp-adapter';
-import { PAGE_CHANNEL, type FetchResult, type PageCommand, type PageEnvelope, type PageEvent, type ScrollResult, type StatusPayload } from '../protocol';
+import { PAGE_CHANNEL, parseMsgKey, type FetchResult, type PageCommand, type PageEnvelope, type PageEvent, type ScrollResult, type StatusPayload } from '../protocol';
 
 const WPP_TIMEOUT_MS = 45_000;
 const TICK_MS = 2_000;
@@ -128,16 +128,23 @@ function startBridge(): void {
         return { messages, adapter, supported: true } satisfies FetchResult;
       }
       case 'topVisibleMessage': {
-        if (!activeChat || activeChat.id !== command.chatId) return null;
-        const target = new DomScrollTarget();
-        const container = target.findContainer();
-        if (!container) return null;
-        const top = container.getBoundingClientRect().top;
-        const row = [...container.querySelectorAll('[data-id]')].find((r) => r.getBoundingClientRect().bottom > top + 4);
-        const id = row?.getAttribute('data-id');
-        if (!id) return null;
-        if (adapter === 'wajs') return (await wpp.getMessage(id)) ?? dom.parseRow(row!, 0);
-        return dom.parseRow(row!, 0);
+        // 1) Exact: the first message row visible at the top of the open chat.
+        const main = document.querySelector('#main');
+        if (main) {
+          const header = main.querySelector('header');
+          const top = Math.max(main.getBoundingClientRect().top, header ? header.getBoundingClientRect().bottom : 0);
+          const rows = [...main.querySelectorAll('[data-id]')].filter((r) => parseMsgKey(r.getAttribute('data-id') ?? '')?.remote === command.chatId);
+          const row = rows.find((r) => r.getBoundingClientRect().bottom > top + 4);
+          const id = row?.getAttribute('data-id');
+          if (row && id) {
+            const viaWpp = adapter === 'wajs' ? await wpp.getMessage(id) : null;
+            const m = viaWpp ?? dom.parseRow(row, 0);
+            if (m) return m;
+          }
+        }
+        // 2) WA-JS: oldest message WhatsApp has loaded for this chat (works whatever the page markup is).
+        if (adapter === 'wajs') return wpp.oldestLoadedMessage(command.chatId);
+        return null;
       }
       case 'downloadMedia': {
         if (adapter === 'wajs') {

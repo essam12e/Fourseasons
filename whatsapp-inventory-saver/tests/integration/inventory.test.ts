@@ -128,15 +128,32 @@ describe('counting messages into the sheet', () => {
     expect(rowsBySku(h, '900')[0]!.qty).toBe(6);
   });
 
-  it('missing count → row recorded with empty count and an alert', async () => {
-    const { wa, h, bridge } = await setup();
-    await bridge.deliver(wa.addMessage(CHAT, { caption: 'رقم الصنف 4040', image: jpeg(10) }));
+  it('SKU without a count is not saved: manual review, then the typed count is used', async () => {
+    const { wa, h, bridge, dir } = await setup();
+    const m = wa.addMessage(CHAT, { caption: 'رقم الصنف 4040', image: jpeg(10) });
+    await bridge.deliver(m);
     await settle(h);
-    const row = rowsBySku(h, '4040')[0]!;
-    expect(row.qty).toBeNull();
-    expect(openAlerts(h, 'qty-missing')).toHaveLength(1);
-    await h.engine.inventory.updateRow(row.id!, { qty: 7 });
-    expect(openAlerts(h, 'qty-missing')).toHaveLength(0);
+    expect(rowsBySku(h, '4040')).toHaveLength(0);
+    expect(dir.names().filter((n) => n.endsWith('.jpg'))).toEqual([]);
+    expect((await h.repo.getTask(m.id))).toMatchObject({ status: 'review', skuFailure: 'no_qty' });
+    await expect(h.engine.assignSku(m.id, '4040')).rejects.toThrow('qty_required');
+    await h.engine.assignSku(m.id, '4040', 7);
+    await settle(h);
+    expect(rowsBySku(h, '4040')[0]!.qty).toBe(7);
+    expect(dir.names()).toContain('4040.jpg');
+  });
+
+  it('random pictures (no SKU and no count) are ignored: not saved, not counted, not in review', async () => {
+    const { wa, h, bridge, dir } = await setup();
+    const random = [
+      wa.addMessage(CHAT, { caption: '', image: jpeg(40) }),
+      wa.addMessage(CHAT, { caption: 'شوف هذي الصورة', image: jpeg(41) }),
+    ];
+    for (const r of random) await bridge.deliver(r);
+    await settle(h);
+    for (const r of random) expect((await h.repo.getTask(r.id))?.status).toBe('ignored');
+    expect(dir.names().filter((n) => n.endsWith('.jpg'))).toEqual([]);
+    expect(h.engine.state.stats).toMatchObject({ missingSku: 0, discovered: 0 });
   });
 
   it('notes keep the free text of the caption', async () => {
@@ -290,7 +307,7 @@ describe('audit ("مراجعة")', () => {
     await h.engine.startAudit();
     await waitFor(() => h.engine.inventory.audit.status !== 'running');
     await settle(h);
-    expect(h.engine.inventory.audit).toMatchObject({ status: 'done', checked: 5, images: 4, added: 3, alerts: 1 });
+    expect(h.engine.inventory.audit).toMatchObject({ status: 'done', checked: 5, images: 3, added: 3, alerts: 0 });
     expect(rowsBySku(h, '6001')[0]!.qty).toBe(13);
     expect(rowsBySku(h, '6002')[0]!.qty).toBe(1);
 

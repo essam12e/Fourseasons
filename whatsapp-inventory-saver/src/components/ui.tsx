@@ -64,6 +64,14 @@ export function formatTime(ts: number): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+/** Show "افتح المحادثة…" instead of a raw code like no_visible_message. */
+function translateErrorParam(params: Record<string, string | number> | undefined, t: T) {
+  if (!params || typeof params.error !== 'string') return params;
+  const key = `error.${params.error}`;
+  const text = t(key);
+  return text === key ? params : { ...params, error: text };
+}
+
 export function LogList({ logs, t, limit = 300 }: { logs: LogEntry[]; t: T; limit?: number }) {
   if (!logs.length) return <div className="empty">{t('log.empty')}</div>;
   return (
@@ -73,7 +81,7 @@ export function LogList({ logs, t, limit = 300 }: { logs: LogEntry[]; t: T; limi
           <span className="dot" />
           <time>{formatTime(e.ts)}</time>
           <span>—</span>
-          <span className="msg">{t(e.code, e.params)}</span>
+          <span className="msg">{t(e.code, translateErrorParam(e.params, t))}</span>
         </li>
       ))}
     </ul>

@@ -15,6 +15,7 @@ import type {
   MonitoringState,
   PauseReason,
   Settings,
+  SkuFailureReason,
   Stats,
   TaskOrigin,
   WaMessage,
@@ -32,6 +33,7 @@ import {
 } from '../storage/filesystem/folder';
 import { TaskQueue } from '../storage/queue/task-queue';
 import { extractSku, skuFilename } from '../engines/sku-parser';
+import { extractQuantity } from '../inventory/caption';
 import { DuplicateDetector } from '../engines/duplicate-detector';
 import { MediaError, downloadOriginalImage, validateImage } from '../engines/media-downloader';
 import { advanceCheckpoint, newCheckpoint, reconcileInterrupted, recordObserved } from '../engines/resume-engine';
@@ -160,18 +162,28 @@ export class Engine {
    */
   async reparseReviewQueue(): Promise<number> {
     let n = 0;
+    let ignored = 0;
     for (const t of await this.repo.getTasksByStatus('review')) {
-      const parsed = extractSku(t.caption, { acceptBareNumber: this.settings.acceptBareNumberCaption });
-      if (!parsed.ok) continue;
-      const updated = await this.repo.updateTask(t.msgId, (cur) =>
-        cur.status === 'review' ? { status: 'pending', sku: parsed.sku, skuFailure: undefined } : {},
-      );
+      if (t.manualSku) continue;
+      const d = this.classifyCaption(t.caption);
+      if (d.status === 'ignored') {
+        await this.repo.updateTask(t.msgId, (cur) => (cur.status === 'review' ? { status: 'ignored' } : {}));
+        ignored++;
+        continue;
+      }
+      if (d.status === 'review') {
+        if (d.failure !== t.skuFailure) await this.repo.updateTask(t.msgId, { skuFailure: d.failure, sku: d.parsed.ok ? d.parsed.sku : undefined });
+        continue;
+      }
+      const sku = d.parsed.ok ? d.parsed.sku : undefined;
+      const updated = await this.repo.updateTask(t.msgId, (cur) => (cur.status === 'review' ? { status: 'pending', sku, skuFailure: undefined } : {}));
       if (updated?.status === 'pending') {
         this.queue.enqueue(t.msgId, t.timestamp, t.order ?? 0);
         n++;
       }
     }
     if (n) await this.addLog('info', 'log.reparsed', { count: n });
+    if (ignored) await this.addLog('info', 'log.randomIgnored', { count: ignored });
     return n;
   }
 
@@ -388,6 +400,7 @@ export class Engine {
         const created = await this.createTask(msg, origin);
         if (created === 'exists') result.skipped++;
         else if (created === 'review') result.review++;
+        else if (created === 'ignored') result.images--; // random picture: not counted as a product image
         else result.queued++;
       }
       if (origin !== 'history') {
@@ -405,13 +418,30 @@ export class Engine {
     return this.settings.selectedChats.find((c) => c.id === chatId)?.name;
   }
 
-  private async createTask(msg: WaMessage, origin: TaskOrigin): Promise<'exists' | 'review' | 'queued'> {
+  /**
+   * Only pictures whose caption has BOTH a SKU and a count are saved.
+   *  - SKU + count          → pending (download, save, count into Excel)
+   *  - neither SKU nor count → ignored (random picture, never saved)
+   *  - only one of them / ambiguous → manual review (nothing saved until fixed)
+   */
+  classifyCaption(caption: string): { status: 'pending' | 'review' | 'ignored'; parsed: ReturnType<typeof extractSku>; failure?: SkuFailureReason } {
+    const parsed = extractSku(caption, { acceptBareNumber: this.settings.acceptBareNumberCaption });
+    const qty = extractQuantity(caption);
+    if (parsed.ok && qty.ok) return { status: 'pending', parsed };
+    const noSku = !parsed.ok && (parsed.reason === 'empty' || parsed.reason === 'not_found');
+    if (noSku && !qty.ok && qty.reason === 'missing') return { status: 'ignored', parsed, failure: parsed.reason };
+    if (!parsed.ok) return { status: 'review', parsed, failure: parsed.reason };
+    return { status: 'review', parsed, failure: qty.ok ? undefined : qty.reason === 'ambiguous' ? 'qty_ambiguous' : 'no_qty' };
+  }
+
+  private async createTask(msg: WaMessage, origin: TaskOrigin): Promise<'exists' | 'review' | 'queued' | 'ignored'> {
     const existing = await this.repo.getTask(msg.id);
     if (existing) {
       if (origin === 'live') await this.addLog('info', 'log.duplicateMessage', {});
       return 'exists';
     }
-    const parsed = extractSku(msg.caption, { acceptBareNumber: this.settings.acceptBareNumberCaption });
+    const decision = this.classifyCaption(msg.caption);
+    const parsed = decision.parsed;
     const now = this.now();
     const task: ImageTask = {
       msgId: msg.id,
@@ -424,18 +454,22 @@ export class Engine {
       mediaHash: msg.mediaHash,
       mediaSize: msg.size,
       origin,
-      status: parsed.ok ? 'pending' : 'review',
+      status: decision.status,
       sku: parsed.ok ? parsed.sku : undefined,
-      skuFailure: parsed.ok ? undefined : parsed.reason,
+      skuFailure: decision.failure,
       attempts: 0,
       createdAt: now,
       updatedAt: now,
     };
     const inserted = await this.repo.insertTaskIfAbsent(task);
     if (!inserted) return 'exists';
+    if (decision.status === 'ignored') return 'ignored';
     await this.addLog('info', 'log.detected', { chat: task.chatName ?? msg.chatId });
-    if (!parsed.ok) {
-      await this.addLog('warning', 'log.missingSku', { reason: parsed.reason });
+    if (!parsed.ok || decision.status === 'review') {
+      await this.addLog('warning', decision.failure === 'no_qty' || decision.failure === 'qty_ambiguous' ? 'log.missingQty' : 'log.missingSku', {
+        reason: decision.failure ?? '',
+        sku: parsed.ok ? parsed.sku : '',
+      });
       return 'review';
     }
     await this.addLog('info', 'log.skuExtracted', { sku: parsed.sku });
@@ -488,6 +522,7 @@ export class Engine {
         ts: t.timestamp,
         sku: t.sku,
         hash: t.hash ?? t.mediaHash,
+        qtyOverride: t.manualQty,
         loadImage: async () => {
           if (t.status === 'conflict') {
             const c = await this.repo.getConflict(t.msgId);
@@ -632,12 +667,19 @@ export class Engine {
   }
 
   /** Assign a SKU by hand to a message in the review queue. */
-  async assignSku(msgId: string, rawSku: string): Promise<void> {
+  /** Manual review: SKU (and the count when the caption has none) typed by the user. */
+  async assignSku(msgId: string, rawSku: string, rawQty?: number | null): Promise<void> {
     const parsed = extractSku(`SKU ${rawSku}`);
     if (!parsed.ok) throw new Error('invalid_sku');
+    const current = await this.repo.getTask(msgId);
+    if (!current) throw new Error('task_not_found');
+    const captionQty = extractQuantity(current.caption);
+    const qty = rawQty === null || rawQty === undefined || Number.isNaN(rawQty) ? undefined : rawQty;
+    if (qty !== undefined && qty < 0) throw new Error('invalid_qty');
+    if (!captionQty.ok && qty === undefined) throw new Error('qty_required');
     const t = await this.repo.updateTask(msgId, (cur) =>
-      cur.status === 'review' || cur.status === 'failed' || cur.status === 'dismissed'
-        ? { status: 'pending', sku: parsed.sku, manualSku: true, skuFailure: undefined, attempts: 0 }
+      cur.status === 'review' || cur.status === 'failed' || cur.status === 'dismissed' || cur.status === 'ignored'
+        ? { status: 'pending', sku: parsed.sku, manualSku: true, manualQty: qty, skuFailure: undefined, attempts: 0 }
         : {},
     );
     if (t?.status === 'pending') this.queue.enqueue(t.msgId, t.timestamp, t.order ?? 0);
@@ -841,13 +883,18 @@ export class Engine {
       if (!task) {
         // Never seen: record it like any new message (download → save → Excel).
         const r = await this.createTask(m, 'history');
-        if (r === 'review') audit.alerts++;
+        if (r === 'ignored') audit.images--; // random picture without SKU and count
+        else if (r === 'review') audit.alerts++;
         else audit.added++;
         continue;
       }
       if (task.status === 'failed') {
         await this.retry(task.msgId);
         audit.added++;
+        continue;
+      }
+      if (task.status === 'ignored') {
+        audit.images--;
         continue;
       }
       if (task.status === 'review' || task.status === 'dismissed') {
@@ -1017,7 +1064,7 @@ export class Engine {
     try {
       const c = await this.repo.countByStatus();
       this.state.stats = {
-        discovered: Object.values(c).reduce((a, b) => a + b, 0),
+        discovered: Object.values(c).reduce((a, b) => a + b, 0) - c.ignored,
         saved: c.completed,
         duplicates: c.duplicate,
         failed: c.failed,

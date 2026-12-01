@@ -129,7 +129,7 @@ async function handleCommand(engine: Engine, repo: Repository, c: UiCommand): Pr
     case 'retry':
       return engine.retry(c.msgId);
     case 'assignSku':
-      return engine.assignSku(c.msgId, c.sku);
+      return engine.assignSku(c.msgId, c.sku, c.qty);
     case 'dismiss':
       return engine.dismiss(c.msgId);
     case 'resolveConflict':

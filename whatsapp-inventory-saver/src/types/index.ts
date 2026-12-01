@@ -48,7 +48,7 @@ export interface WaMessage {
   order?: number;
 }
 
-export type SkuFailureReason = 'empty' | 'not_found' | 'ambiguous' | 'invalid';
+export type SkuFailureReason = 'empty' | 'not_found' | 'ambiguous' | 'invalid' | 'no_qty' | 'qty_ambiguous';
 export type SkuResult =
   | { ok: true; sku: string; label: string }
   | { ok: false; reason: SkuFailureReason; candidates: string[] };
@@ -63,7 +63,8 @@ export type TaskStatus =
   | 'conflict' // same SKU, different image – waiting for the user
   | 'review' // no / ambiguous SKU – waiting for the user
   | 'failed' // recoverable failure – can be retried
-  | 'dismissed'; // user decided to ignore it
+  | 'dismissed' // user decided to ignore it
+  | 'ignored'; // random picture: caption has neither a SKU nor a count – never saved
 
 export const SETTLED_STATUSES: readonly TaskStatus[] = [
   'completed',
@@ -72,6 +73,7 @@ export const SETTLED_STATUSES: readonly TaskStatus[] = [
   'review',
   'failed',
   'dismissed',
+  'ignored',
 ];
 export const ACTIVE_STATUSES: readonly TaskStatus[] = ['pending', 'downloading', 'writing'];
 
@@ -97,6 +99,8 @@ export interface ImageTask {
   sku?: string;
   /** Set when the user typed the SKU by hand from the review queue. */
   manualSku?: boolean;
+  /** Count typed by the user in the review queue (caption had none). */
+  manualQty?: number;
   skuFailure?: SkuFailureReason;
   /** SHA-256 hex of the downloaded bytes. */
   hash?: string;

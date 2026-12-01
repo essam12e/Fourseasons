@@ -6,6 +6,7 @@ import { getRepo, useFolder } from '../hooks/useFolder';
 import { Badge, Icon, LogList, Logo, StatsGrid, folderTone, formatTime, monitoringTone, waTone } from '../components/ui';
 import { listImageFiles, tryGetFile, type DirectoryHandleLike, type FolderEntry } from '../storage/filesystem/folder';
 import { extractSku } from '../engines/sku-parser';
+import { extractQuantity } from '../inventory/caption';
 import { InventoryAlertsPanel, InventoryPanel } from './Inventory';
 
 type Tab = 'activity' | 'inventory' | 'invAlerts' | 'review' | 'conflicts' | 'failed' | 'folder' | 'settings';
@@ -358,12 +359,16 @@ function TaskMeta({ task }: { task: ImageTask }) {
 function ReviewPanel({ t, refreshKey, act, run }: { t: T; refreshKey: string; act: Act; run: Run }) {
   const tasks = useTasks(['review'], refreshKey);
   const [skus, setSkus] = useState<Record<string, string>>({});
+  const [qtys, setQtys] = useState<Record<string, string>>({});
   if (!tasks.length) return <div className="empty">{t('review.empty')}</div>;
   return (
     <div className="list">
       {tasks.map((task) => {
-        const value = skus[task.msgId] ?? '';
-        const valid = extractSku(`SKU ${value}`).ok;
+        const value = skus[task.msgId] ?? task.sku ?? '';
+        const captionHasQty = extractQuantity(task.caption).ok;
+        const qtyText = (qtys[task.msgId] ?? '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+        const qtyValid = captionHasQty ? qtyText === '' || Number(qtyText) >= 0 : qtyText.trim() !== '' && Number(qtyText) >= 0;
+        const valid = extractSku(`SKU ${value}`).ok && qtyValid;
         return (
           <div className="item" key={task.msgId}>
             <div className="grow">
@@ -378,7 +383,20 @@ function ReviewPanel({ t, refreshKey, act, run }: { t: T; refreshKey: string; ac
               value={value}
               onChange={(e) => setSkus({ ...skus, [task.msgId]: e.target.value })}
             />
-            <button className="btn small primary" disabled={!valid} onClick={() => act(() => run({ type: 'assignSku', msgId: task.msgId, sku: value }))}>
+            {!captionHasQty && (
+              <input
+                className="input sku"
+                inputMode="decimal"
+                placeholder={t('review.qtyPlaceholder')}
+                value={qtys[task.msgId] ?? ''}
+                onChange={(e) => setQtys({ ...qtys, [task.msgId]: e.target.value })}
+              />
+            )}
+            <button
+              className="btn small primary"
+              disabled={!valid}
+              onClick={() => act(() => run({ type: 'assignSku', msgId: task.msgId, sku: value, qty: qtyText.trim() === '' ? null : Number(qtyText) }))}
+            >
               {t('btn.assign')}
             </button>
             <button className="btn small" onClick={() => act(() => run({ type: 'dismiss', msgId: task.msgId }))}>

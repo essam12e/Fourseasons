@@ -173,9 +173,10 @@ try {
   assert(st.wa.adapter === 'dom', `connected via ${st.wa.adapter} adapter, active chat "${st.wa.activeChat.name}"`);
 
   // New incoming messages (dataset) arrive.
-  const dataset = ['رقم الصنف 179 العدد 26', 'رقم الصنف 180 العدد 12', 'SKU: 181', 'Item Number: 182'];
+  const dataset = ['رقم الصنف 179 العدد 26', 'رقم الصنف 180 العدد 12', 'SKU: 181 العدد 4', 'Item Number: 182 Qty: 3'];
   for (const [i, caption] of dataset.entries()) await wa.evaluate(([c, s]) => window.addRow(c, s), [caption, 10 + i]);
   await wa.evaluate(() => window.addRow('العدد 26', 99)); // no SKU → review
+  await wa.evaluate(() => window.addRow('صورة عشوائية', 98)); // random picture → ignored, never saved
   await wa.evaluate(() => window.addRow('مرحبا', null)); // text only
 
   const files = await waitUntil(async () => {
@@ -184,6 +185,8 @@ try {
   }, 30_000, 'files written');
   assert(JSON.stringify(Object.keys(files).sort()) === JSON.stringify(['179.jpg', '180.jpg', '181.jpg', '182.jpg']), `saved exactly ${Object.keys(files).sort().join(', ')}`);
   assert(Object.values(files).every((size) => size > 1000), 'saved files are full images (not empty)');
+  await new Promise((r) => setTimeout(r, 1500));
+  assert(Object.keys(await opfsFiles(dash)).length === 4, 'random picture and picture without SKU were NOT saved');
   st = await engineState(dash);
   assert(st.stats.saved === 4 && st.stats.missingSku === 1, `stats: saved=${st.stats.saved} missingSku=${st.stats.missingSku}`);
 
@@ -296,7 +299,7 @@ print(json.dumps({'rows': rows, 'pics': pics, 'rtl': ws.sheet_view.rightToLeft, 
   await waitUntil(async () => (await engineState(dash2)).wa.state === 'connected', 90_000, 'reconnected');
   // The same dataset is rendered again by WhatsApp after reload – must not be re-saved.
   for (const [i, caption] of dataset.entries()) await wa2.evaluate(([c, s]) => window.addRow(c, s), [caption, 10 + i]);
-  await wa2.evaluate(() => window.addRow('SKU 183', 77));
+  await wa2.evaluate(() => window.addRow('SKU 183 العدد 2', 77));
   await waitUntil(async () => (await opfsFiles(dash2))['183.jpg'], 30_000, '183 saved');
   await new Promise((r) => setTimeout(r, 2000));
   const final = await opfsFiles(dash2);

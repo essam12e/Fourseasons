@@ -139,7 +139,7 @@ export class Repository {
   }
 
   async countByStatus(): Promise<Record<TaskStatus, number>> {
-    const statuses: TaskStatus[] = ['pending', 'downloading', 'writing', 'completed', 'duplicate', 'conflict', 'review', 'failed', 'dismissed'];
+    const statuses: TaskStatus[] = ['pending', 'downloading', 'writing', 'completed', 'duplicate', 'conflict', 'review', 'failed', 'dismissed', 'ignored'];
     const counts = await Promise.all(statuses.map((s) => this.db.countFromIndex('tasks', 'by-status', s)));
     return Object.fromEntries(statuses.map((s, i) => [s, counts[i]!])) as Record<TaskStatus, number>;
   }

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "WhatsApp Inventory Saver",
   "short_name": "Inventory Saver",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Saves WhatsApp Web product images under their SKU (e.g. 179.jpg) into a local folder. 100% local – no servers, no AI, no analytics.",
   "minimum_chrome_version": "116",
   "icons": {
