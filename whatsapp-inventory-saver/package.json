@@ -1,6 +1,6 @@
 {
   "name": "whatsapp-inventory-saver",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "description": "Chrome extension that saves WhatsApp Web product images under their SKU filename, fully locally.",
   "type": "module",
@@ -23,7 +23,7 @@
     "vitest": "^3.2.7"
   },
   "dependencies": {
-    "@wppconnect/wa-js": "^4.8.5",
+    "@wppconnect/wa-js": "^4.8.6",
     "idb": "^8.0.4",
     "jszip": "^3.10.1",
     "react": "^19.3.1",

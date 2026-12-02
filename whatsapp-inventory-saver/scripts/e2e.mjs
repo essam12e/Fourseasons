@@ -19,6 +19,7 @@ const page = `<!doctype html><html><head><meta charset="utf-8"><title>WhatsApp</
 <script>
 async function jpeg(seed){const c=document.createElement('canvas');c.width=320;c.height=200;const g=c.getContext('2d');g.fillStyle='hsl('+(seed*47%360)+',70%,50%)';g.fillRect(0,0,320,200);return new Promise(r=>c.toBlob(r,'image/jpeg',0.9));}
 window.addRow=async(caption,seed)=>{const m=document.createElement('div');m.setAttribute('data-id','false_${CHAT}_IMG'+seed);const i=document.createElement('img');i.src=URL.createObjectURL(await jpeg(seed));m.appendChild(i);const s=document.createElement('span');s.className='selectable-text';s.textContent=caption;m.appendChild(s);const r=document.createElement('div');r.className='row';r.appendChild(m);document.getElementById('scroller').appendChild(r);};
+window.addRowLate=async(caption,seed)=>{const m=document.createElement('div');m.setAttribute('data-id','false_${CHAT}_IMG'+seed);const s=document.createElement('span');s.className='selectable-text';s.textContent=caption;m.appendChild(s);const r=document.createElement('div');r.className='row';r.appendChild(m);document.getElementById('scroller').appendChild(r);const blob=await jpeg(seed);setTimeout(()=>{const i=document.createElement('img');i.src=URL.createObjectURL(blob);m.insertBefore(i,s);},1500);};
 window.addEventListener('load',()=>{const m=document.createElement('div');m.setAttribute('data-id','false_${CHAT}_TXT0');m.textContent='صباح الخير';document.getElementById('scroller').appendChild(m);document.title='WhatsApp ready';});
 </script></body></html>`;
 let failed = false;
@@ -39,7 +40,8 @@ try {
     await new Promise((r) => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(dir, 'dirHandle'); tx.oncomplete = r; });
   });
   await cmd({ type: 'folderChanged' });
-  await cmd({ type: 'start' });
+  // No «بدء» press: monitoring must already be on.
+  ok((await cmd({ type: 'getState' })).data.monitoring === 'running', 'monitoring is on without pressing start');
   const tabs = await dash.$$eval('nav.tabs .tab', (b) => b.map((x) => x.textContent));
   ok(!tabs.some((t) => t.includes('Excel') || t.includes('الجرد')), `no Excel / inventory tabs (${tabs.join(' | ')})`);
   const wa = await ctx.newPage();
@@ -55,14 +57,16 @@ try {
   await wa.evaluate(() => window.addRow('رقم الصنف 7095 -1 العدد 5', 2));
   await wa.evaluate(() => window.addRow('رقم الصنف 4040', 3));
   await wa.evaluate(() => window.addRow('صورة عشوائية', 4));
+  // WhatsApp shows the row first and the picture a moment later (the new-message moment has no image yet).
+  await wa.evaluate(() => window.addRowLate('رقم الصنف 8080 العدد 2', 5));
   const list = async () => dash.evaluate(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('inventory'); const n = []; for await (const [k, h] of d.entries()) if (h.kind === 'file') n.push(k); return n.sort(); });
   let files = [];
-  for (let i = 0; i < 40 && files.length < 2; i++) { files = await list(); await new Promise((r) => setTimeout(r, 500)); }
+  for (let i = 0; i < 40 && files.length < 3; i++) { files = await list(); await new Promise((r) => setTimeout(r, 500)); }
   await new Promise((r) => setTimeout(r, 2000));
   files = await list();
-  ok(JSON.stringify(files) === JSON.stringify(['7095-1.jpg', '7392-205-2.jpg']), `saved only pictures with SKU + count, no Excel file (${files.join(', ')})`);
+  ok(JSON.stringify(files) === JSON.stringify(['7095-1.jpg', '7392-205-2.jpg', '8080.jpg']), `saved only pictures with SKU + count, no Excel file (${files.join(', ')})`);
   const st = (await cmd({ type: 'getState' })).data;
-  ok(st.stats.saved === 2 && st.stats.missingSku === 1, `stats saved=${st.stats.saved} review=${st.stats.missingSku}`);
+  ok(st.stats.saved === 3 && st.stats.missingSku === 1, `stats saved=${st.stats.saved} review=${st.stats.missingSku}`);
   const manifest = await dash.evaluate(() => chrome.runtime.getManifest());
   ok(!manifest.permissions.includes('scripting') && !manifest.optional_host_permissions, `no extra permissions (${manifest.permissions.join(', ')})`);
 
@@ -71,9 +75,9 @@ try {
   await dash.reload();
   await dash.waitForSelector('.gallery figure');
   const tabsNow = await dash.$$eval('nav.tabs .tab', (b) => b.map((x) => x.textContent));
-  ok(tabsNow[0].startsWith('الصور المحفوظة') && tabsNow[0].includes('2'), `gallery is the first tab with 2 new (${tabsNow[0]})`);
+  ok(tabsNow[0].startsWith('الصور المحفوظة') && tabsNow[0].includes('3'), `gallery is the first tab with 3 new (${tabsNow[0]})`);
   const cards = () => dash.$$eval('.gallery figure', (f) => f.map((x) => [x.dataset.file, x.classList.contains('is-new'), !!x.querySelector('.new-badge')]));
-  ok(JSON.stringify(await cards()) === JSON.stringify([['7095-1.jpg', true, true], ['7392-205-2.jpg', true, true]]), `both saved pictures shown with «جديد» (${JSON.stringify(await cards())})`);
+  ok(JSON.stringify(await cards()) === JSON.stringify([['8080.jpg', true, true], ['7095-1.jpg', true, true], ['7392-205-2.jpg', true, true]]), `all saved pictures shown with «جديد» (${JSON.stringify(await cards())})`);
   await dash.waitForFunction(() => [...document.querySelectorAll('.gallery img')].every((i) => i.complete && i.naturalWidth > 0));
   await dash.screenshot({ path: join(shots, 'gallery.png') });
   await dash.fill('.gallery-tools input[type=search]', '٧٠٩٥ -١');
@@ -93,7 +97,7 @@ try {
   await popup.goto(`chrome-extension://${id}/src/popup/index.html`);
   await popup.waitForSelector('.banner.new-images');
   const popupText = (await popup.textContent('.banner.new-images')).replace(/[\u2066-\u2069]/g, '');
-  ok(popupText.includes('صور جديدة محفوظة: 1'), `popup new count (${popupText})`);
+  ok(popupText.includes('صور جديدة محفوظة: 2'), `popup new count (${popupText})`);
   await popup.screenshot({ path: join(shots, 'popup.png') });
   await popup.close();
   await dash.click('text=تعليم الكل كمُشاهَد');

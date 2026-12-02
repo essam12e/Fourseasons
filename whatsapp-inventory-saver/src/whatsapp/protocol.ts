@@ -23,6 +23,8 @@ export type PageCommand =
   | { cmd: 'getActiveChat' }
   | { cmd: 'fetchMessages'; chatId: string; before?: string; count: number; direction?: 'before' | 'after' }
   | { cmd: 'topVisibleMessage'; chatId: string }
+  /** Newest messages of a chat (live safety net, polled every few seconds). */
+  | { cmd: 'recentMessages'; chatId: string; count: number }
   | { cmd: 'downloadMedia'; msgId: string }
   | { cmd: 'scrollOlder'; chatId: string; reset: boolean; settings: ScrollSettings }
   | { cmd: 'scrollFinish' }

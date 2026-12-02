@@ -1,6 +1,8 @@
 /** Well-known keys in the IndexedDB `kv` store. */
 export const KV_DIR_HANDLE = 'dirHandle';
 export const KV_MONITORING = 'monitoring';
+/** Set once monitoring was switched on automatically (v2.1: saving starts without pressing Start). */
+export const KV_AUTOSTART = 'monitoring.autostart';
 export const KV_SCAN_JOB = 'scanJob';
 export const KV_BACKUP_UPLOAD = 'backup.upload';
 export const KV_BACKUP_DOWNLOAD = 'backup.download';

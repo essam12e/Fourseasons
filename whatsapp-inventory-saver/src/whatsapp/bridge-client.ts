@@ -17,6 +17,8 @@ export interface WhatsAppBridge extends MediaSource {
   fetchMessages(chatId: string, opts: { before?: string; count: number; direction?: 'before' | 'after' }): Promise<FetchResult>;
   /** First message visible at the top of the open chat (start point of the audit). */
   topVisibleMessage(chatId: string): Promise<WaMessage | null>;
+  /** Newest messages of a chat: WA-JS – the last `count`; DOM – rows that appeared after the chat was opened. */
+  recentMessages(chatId: string, count: number): Promise<WaMessage[]>;
   scrollOlder(chatId: string, reset: boolean, settings: ScrollSettings): Promise<ScrollResult>;
   scrollFinish(): Promise<void>;
   setObserver(config: ObserverConfig): Promise<void>;
@@ -145,6 +147,9 @@ export class PortBridge implements WhatsAppBridge {
   }
   topVisibleMessage(chatId: string): Promise<WaMessage | null> {
     return this.request({ cmd: 'topVisibleMessage', chatId });
+  }
+  recentMessages(chatId: string, count: number): Promise<WaMessage[]> {
+    return this.request({ cmd: 'recentMessages', chatId, count }, 20_000);
   }
   scrollOlder(chatId: string, reset: boolean, settings: ScrollSettings): Promise<ScrollResult> {
     return this.request({ cmd: 'scrollOlder', chatId, reset, settings }, 120_000);

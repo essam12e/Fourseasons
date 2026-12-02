@@ -119,6 +119,14 @@ export class FakeBridge implements WhatsAppBridge {
     const start = Math.max(0, end - opts.count);
     return { messages: available.slice(start, end).map((m) => ({ ...m })), adapter: 'wajs', supported: true };
   }
+  /** When false, `recentMessages` behaves like a tab that cannot answer (live events only). */
+  recentWorks = true;
+  async recentMessages(chatId: string, count: number): Promise<WaMessage[]> {
+    this.ensureAlive();
+    if (!this.recentWorks) throw new Error('busy');
+    const all = this.wa.chats.get(chatId)?.messages ?? [];
+    return all.slice(-count).map((m) => ({ ...m }));
+  }
   async scrollOlder(chatId: string, _reset: boolean, _s: ScrollSettings): Promise<ScrollResult> {
     this.scrollCalls++;
     return { messages: [], done: true, reason: 'start-reached', batch: 1, chatOpen: chatId === this.activeChatId };

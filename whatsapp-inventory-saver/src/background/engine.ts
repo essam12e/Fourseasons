@@ -22,7 +22,7 @@ import type {
 } from '../types';
 import { DEFAULT_SETTINGS, EMPTY_SCAN_STATS } from '../types';
 import type { Repository } from '../storage/database/db';
-import { KV_DIR_HANDLE, KV_MONITORING, KV_SCAN_JOB } from '../storage/database/keys';
+import { KV_AUTOSTART, KV_DIR_HANDLE, KV_MONITORING, KV_SCAN_JOB } from '../storage/database/keys';
 import {
   FolderError,
   checkFolder,
@@ -64,6 +64,8 @@ export interface EngineEnv {
   taskRetryBaseMs?: number;
   /** Page size of history fetches (WA-JS). */
   historyPageSize?: number;
+  /** Interval of the live safety-net check of the open chat (ms, 0 = off). */
+  livePollMs?: number;
   /** Debounce of automatic backups (ms). */
   backupDelayMs?: number;
   appVersion?: string;
@@ -129,7 +131,14 @@ export class Engine {
   // ===================================================================
   async boot(settings: Settings): Promise<void> {
     this.applySettings(settings);
-    this.state.monitoring = (await this.repo.getKv<MonitoringState>(KV_MONITORING)) ?? 'stopped';
+    // Saving starts by itself: monitoring is on unless the user paused/stopped it
+    // (once, on upgrade to 2.1, earlier "stopped" states are reset to running).
+    const migrated = await this.repo.getKv<boolean>(KV_AUTOSTART);
+    if (!migrated) {
+      await this.repo.setKv(KV_MONITORING, 'running');
+      await this.repo.setKv(KV_AUTOSTART, true);
+    }
+    this.state.monitoring = (await this.repo.getKv<MonitoringState>(KV_MONITORING)) ?? 'running';
     // Until WhatsApp is connected and the folder verified, nothing runs.
     this.queue.pause('whatsapp');
     if (this.state.monitoring !== 'running') this.queue.pause(this.state.monitoring === 'paused' ? 'user' : 'stopped');
@@ -146,6 +155,7 @@ export class Engine {
     const lastJob = await this.repo.getKv<ScanJob>(KV_SCAN_JOB);
     if (lastJob?.active) this.state.scan.status = 'paused';
     this.booted = true;
+    this.scheduleLivePoll();
     await this.addLog('info', 'log.engineStarted', {});
     await this.refreshStats();
   }
@@ -715,6 +725,76 @@ export class Engine {
     });
     await this.addLog('success', 'log.conflictReplaced', { filename: skuFilename(conflict.sku, conflict.newExt) });
     await this.refreshStats();
+  }
+
+  // ===================================================================
+  // Live safety net
+  // ===================================================================
+  // WhatsApp's "new message" event is not always reliable (an image can be
+  // announced before it is rendered, WA-JS can lag behind a WhatsApp update and
+  // the DOM fallback only sees what is on screen). Every few seconds the newest
+  // messages of the monitored chats are re-read, so a picture is saved straight
+  // away without the user pressing anything.
+  private livePollTimer: ReturnType<typeof setTimeout> | null = null;
+  private livePolling = false;
+  private disposed = false;
+  /** Image messages already handed to the pipeline (avoids re-reading the DB every tick). */
+  private readonly liveSeen = new Set<string>();
+
+  private scheduleLivePoll(): void {
+    const ms = this.env.livePollMs ?? 3000;
+    if (!ms || this.disposed) return;
+    this.livePollTimer = setTimeout(() => {
+      void this.livePoll().finally(() => this.scheduleLivePoll());
+    }, ms);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.livePollTimer) clearTimeout(this.livePollTimer);
+    this.livePollTimer = null;
+  }
+
+  async livePoll(): Promise<number> {
+    const bridge = this.bridge;
+    if (this.livePolling || !bridge?.isAlive() || this.state.monitoring !== 'running' || this.state.wa.state !== 'connected') return 0;
+    this.livePolling = true;
+    let found = 0;
+    try {
+      for (const chat of this.monitoredChats()) {
+        const cp = await this.repo.getCheckpoint(chat.id);
+        if (!cp) {
+          await this.ensureCheckpoint(chat);
+          continue;
+        }
+        let recent: WaMessage[];
+        try {
+          recent = await bridge.recentMessages(chat.id, 30);
+        } catch {
+          continue; // tab busy / reloading – next tick
+        }
+        // DOM time stamps have minute precision: allow one minute of slack.
+        const since = cp.monitorSince - (this.state.wa.adapter === 'dom' ? 60 : 0);
+        const fresh = recent.filter(
+          (m) => m.chatId === chat.id && m.isImage && m.timestamp >= since && !this.liveSeen.has(m.id) && !(m.fromMe && !this.settings.includeOwnMessages),
+        );
+        const unknown: WaMessage[] = [];
+        for (const m of fresh) {
+          this.liveSeen.add(m.id);
+          if (!(await this.repo.getTask(m.id))) unknown.push(m);
+        }
+        if (this.liveSeen.size > 5000) this.liveSeen.clear();
+        if (unknown.length) {
+          const res = await this.ingest(unknown, 'catch-up');
+          found += res.queued + res.review;
+        }
+      }
+    } catch (e) {
+      log.warn('live poll failed', { error: errorMessage(e) });
+    } finally {
+      this.livePolling = false;
+    }
+    return found;
   }
 
   // ===================================================================

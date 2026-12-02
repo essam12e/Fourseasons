@@ -127,6 +127,11 @@ function startBridge(): void {
         const messages = await wpp.fetchMessages(command.chatId, command.before, command.count, command.direction ?? 'before');
         return { messages, adapter, supported: true } satisfies FetchResult;
       }
+      case 'recentMessages': {
+        if (adapter === 'wajs') return wpp.fetchMessages(command.chatId, undefined, command.count, 'before');
+        if (adapter === 'dom') return dom.newRows(command.chatId);
+        return [];
+      }
       case 'topVisibleMessage': {
         // 1) Exact: the first message row visible at the top of the open chat.
         const main = document.querySelector('#main');

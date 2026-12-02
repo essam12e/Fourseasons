@@ -38,6 +38,7 @@ export async function bootEngine(
     taskRetryBaseMs: 5,
     historyPageSize: 10,
     backupDelayMs: 10,
+    livePollMs: 0, // tests drive engine.livePoll() explicitly
     ...extra,
   });
   await engine.boot({ ...TEST_SETTINGS, ...settings });
@@ -58,6 +59,7 @@ export async function shutdown(h: Harness, bridge?: FakeBridge): Promise<void> {
   h.engine.queue.pause('stopped');
   await h.engine.queue.onIdle();
   h.engine.backup.dispose();
+  h.engine.dispose();
   h.repo.db.close();
 }
 
