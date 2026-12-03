@@ -55,18 +55,29 @@ try {
   }
   await wa.evaluate(() => window.addRow('رقم الصنف 7392-205-2 العدد 6', 1));
   await wa.evaluate(() => window.addRow('رقم الصنف 7095 -1 العدد 5', 2));
-  await wa.evaluate(() => window.addRow('رقم الصنف 4040', 3));
+  await wa.evaluate(() => window.addRow('رقم الصنف 4040', 3)); // no count → saved anyway
+  await wa.evaluate(() => window.addRow('7368-70', 6)); // only a number → manual review
   await wa.evaluate(() => window.addRow('صورة عشوائية', 4));
   // WhatsApp shows the row first and the picture a moment later (the new-message moment has no image yet).
   await wa.evaluate(() => window.addRowLate('رقم الصنف 8080 العدد 2', 5));
   const list = async () => dash.evaluate(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('inventory'); const n = []; for await (const [k, h] of d.entries()) if (h.kind === 'file') n.push(k); return n.sort(); });
   let files = [];
-  for (let i = 0; i < 40 && files.length < 3; i++) { files = await list(); await new Promise((r) => setTimeout(r, 500)); }
+  for (let i = 0; i < 40 && files.length < 4; i++) { files = await list(); await new Promise((r) => setTimeout(r, 500)); }
   await new Promise((r) => setTimeout(r, 2000));
   files = await list();
-  ok(JSON.stringify(files) === JSON.stringify(['7095-1.jpg', '7392-205-2.jpg', '8080.jpg']), `saved only pictures with SKU + count, no Excel file (${files.join(', ')})`);
+  ok(JSON.stringify(files) === JSON.stringify(['4040.jpg', '7095-1.jpg', '7392-205-2.jpg', '8080.jpg']), `saved pictures with a SKU (count optional), no Excel file (${files.join(', ')})`);
   const st = (await cmd({ type: 'getState' })).data;
-  ok(st.stats.saved === 3 && st.stats.missingSku === 1, `stats saved=${st.stats.saved} review=${st.stats.missingSku}`);
+  ok(st.stats.saved === 4 && st.stats.missingSku === 1, `stats saved=${st.stats.saved} review=${st.stats.missingSku}`);
+  // Review shows the number from the caption ready to save with one click.
+  await dash.reload();
+  await dash.click('nav.tabs .tab:has-text("مراجعة يدوية")');
+  await dash.waitForSelector('.list .item input.sku');
+  ok((await dash.inputValue('.list .item input.sku')) === '7368-70', 'review suggests the number from the caption');
+  ok((await dash.$$('.list .item input.sku')).length === 1, 'no count field needed');
+  await dash.click('.list .item button.primary');
+  for (let i = 0; i < 20 && !(await list()).includes('7368-70.jpg'); i++) await new Promise((r) => setTimeout(r, 500));
+  ok((await list()).includes('7368-70.jpg'), 'one click saves 7368-70.jpg');
+
   const manifest = await dash.evaluate(() => chrome.runtime.getManifest());
   ok(!manifest.permissions.includes('scripting') && !manifest.optional_host_permissions, `no extra permissions (${manifest.permissions.join(', ')})`);
 
@@ -75,9 +86,9 @@ try {
   await dash.reload();
   await dash.waitForSelector('.gallery figure');
   const tabsNow = await dash.$$eval('nav.tabs .tab', (b) => b.map((x) => x.textContent));
-  ok(tabsNow[0].startsWith('الصور المحفوظة') && tabsNow[0].includes('3'), `gallery is the first tab with 3 new (${tabsNow[0]})`);
+  ok(tabsNow[0].startsWith('الصور المحفوظة') && tabsNow[0].includes('5'), `gallery is the first tab with 5 new (${tabsNow[0]})`);
   const cards = () => dash.$$eval('.gallery figure', (f) => f.map((x) => [x.dataset.file, x.classList.contains('is-new'), !!x.querySelector('.new-badge')]));
-  ok(JSON.stringify(await cards()) === JSON.stringify([['8080.jpg', true, true], ['7095-1.jpg', true, true], ['7392-205-2.jpg', true, true]]), `all saved pictures shown with «جديد» (${JSON.stringify(await cards())})`);
+  ok(JSON.stringify((await cards()).sort()) === JSON.stringify([['4040.jpg', true, true], ['7095-1.jpg', true, true], ['7368-70.jpg', true, true], ['7392-205-2.jpg', true, true], ['8080.jpg', true, true]]), `all saved pictures shown with «جديد» (${JSON.stringify(await cards())})`);
   await dash.waitForFunction(() => [...document.querySelectorAll('.gallery img')].every((i) => i.complete && i.naturalWidth > 0));
   await dash.screenshot({ path: join(shots, 'gallery.png') });
   await dash.fill('.gallery-tools input[type=search]', '٧٠٩٥ -١');
@@ -97,7 +108,7 @@ try {
   await popup.goto(`chrome-extension://${id}/src/popup/index.html`);
   await popup.waitForSelector('.banner.new-images');
   const popupText = (await popup.textContent('.banner.new-images')).replace(/[\u2066-\u2069]/g, '');
-  ok(popupText.includes('صور جديدة محفوظة: 2'), `popup new count (${popupText})`);
+  ok(popupText.includes('صور جديدة محفوظة: 4'), `popup new count (${popupText})`);
   await popup.screenshot({ path: join(shots, 'popup.png') });
   await popup.close();
   await dash.click('text=تعليم الكل كمُشاهَد');

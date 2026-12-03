@@ -198,6 +198,8 @@ export interface Settings {
   selectedChats: ChatInfo[];
   includeOwnMessages: boolean;
   acceptBareNumberCaption: boolean;
+  /** Only save when the caption also has a count (العدد). Off: the SKU alone is enough. */
+  requireQty: boolean;
   concurrency: number;
   maxAttempts: number;
   scroll: ScrollSettings;
@@ -209,6 +211,7 @@ export const DEFAULT_SETTINGS: Settings = {
   selectedChats: [],
   includeOwnMessages: true,
   acceptBareNumberCaption: false,
+  requireQty: false,
   concurrency: 2,
   maxAttempts: 5,
   scroll: { minBatch: 1, maxBatch: 6, delayMs: 900, maxRetries: 6 },

@@ -318,7 +318,7 @@ export function Dashboard() {
             <LogList logs={logs} t={t} />
           </>
         )}
-        {tab === 'review' && <ReviewPanel t={t} refreshKey={statsKey} act={act} run={run} />}
+        {tab === 'review' && <ReviewPanel t={t} refreshKey={statsKey} act={act} run={run} requireQty={settings.requireQty} />}
         {tab === 'conflicts' && <ConflictsPanel t={t} refreshKey={statsKey} act={act} run={run} dir={folder.handle} />}
         {tab === 'failed' && <FailedPanel t={t} refreshKey={statsKey} act={act} run={run} />}
         {tab === 'gallery' && <GalleryPanel t={t} refreshKey={statsKey} dir={fs.status === 'granted' ? folder.handle : null} onNewCount={setNewCount} />}
@@ -367,7 +367,7 @@ function TaskMeta({ task }: { task: ImageTask }) {
   );
 }
 
-function ReviewPanel({ t, refreshKey, act, run }: { t: T; refreshKey: string; act: Act; run: Run }) {
+function ReviewPanel({ t, refreshKey, act, run, requireQty }: { t: T; refreshKey: string; act: Act; run: Run; requireQty: boolean }) {
   const tasks = useTasks(['review'], refreshKey);
   const [skus, setSkus] = useState<Record<string, string>>({});
   const [qtys, setQtys] = useState<Record<string, string>>({});
@@ -375,8 +375,12 @@ function ReviewPanel({ t, refreshKey, act, run }: { t: T; refreshKey: string; ac
   return (
     <div className="list">
       {tasks.map((task) => {
-        const value = skus[task.msgId] ?? task.sku ?? '';
-        const captionHasQty = extractQuantity(task.caption).ok;
+        const suggested = task.sku ?? (() => {
+          const r = extractSku(task.caption);
+          return r.ok ? r.sku : r.candidates.length === 1 ? r.candidates[0]! : '';
+        })();
+        const value = skus[task.msgId] ?? suggested;
+        const captionHasQty = !requireQty || extractQuantity(task.caption).ok;
         const qtyText = (qtys[task.msgId] ?? '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
         const qtyValid = captionHasQty ? qtyText === '' || Number(qtyText) >= 0 : qtyText.trim() !== '' && Number(qtyText) >= 0;
         const valid = extractSku(`SKU ${value}`).ok && qtyValid;
@@ -600,6 +604,10 @@ function SettingsPanel({
       <label className="check">
         <input type="checkbox" checked={settings.acceptBareNumberCaption} onChange={(e) => void update({ acceptBareNumberCaption: e.target.checked })} />
         {t('settings.bareNumber')}
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={settings.requireQty} onChange={(e) => void update({ requireQty: e.target.checked })} />
+        {t('settings.requireQty')}
       </label>
       <div className="row">
         <div className="field">

@@ -102,10 +102,12 @@ export function extractSku(caption: string | null | undefined, options: SkuParse
   }
   if (invalid.length > 0) return { ok: false, reason: 'invalid', candidates: invalid };
 
-  if (options.acceptBareNumber) {
-    const bare = /^#?\s*([A-Za-z0-9]+(?:[-._/][A-Za-z0-9]+)*)$/.exec(text);
-    const sku = bare ? sanitizeSku(bare[1]!) : null;
-    if (sku) return { ok: true, sku, label: 'bare-number' };
+  const bare = /^#?\s*([A-Za-z0-9]*\d[A-Za-z0-9]*(?:[-._/][A-Za-z0-9]+)*)$/.exec(text);
+  const bareSku = bare ? sanitizeSku(bare[1]!) : null;
+  if (bareSku) {
+    if (options.acceptBareNumber) return { ok: true, sku: bareSku, label: 'bare-number' };
+    // The sender forgot to write "رقم الصنف": suggest the number for manual review.
+    return { ok: false, reason: 'not_found', candidates: [bareSku] };
   }
   return { ok: false, reason: 'not_found', candidates: [] };
 }

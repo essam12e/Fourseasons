@@ -202,6 +202,11 @@ export class Engine {
   async onSettingsChanged(settings: Settings): Promise<void> {
     const before = this.settings;
     this.applySettings(settings);
+    // Rules changed (count no longer required / bare numbers accepted): release matching reviews.
+    if (before.requireQty !== this.settings.requireQty || before.acceptBareNumberCaption !== this.settings.acceptBareNumberCaption) {
+      await this.reparseReviewQueue();
+      await this.refreshStats();
+    }
     // Newly selected chats start being monitored from now on.
     if (this.state.monitoring !== 'stopped') {
       const added = this.settings.selectedChats.filter((c) => !before.selectedChats.some((b) => b.id === c.id));
@@ -431,8 +436,8 @@ export class Engine {
   classifyCaption(caption: string): { status: 'pending' | 'review' | 'ignored'; parsed: ReturnType<typeof extractSku>; failure?: SkuFailureReason } {
     const parsed = extractSku(caption, { acceptBareNumber: this.settings.acceptBareNumberCaption });
     const qty = extractQuantity(caption);
-    if (parsed.ok && qty.ok) return { status: 'pending', parsed };
-    const noSku = !parsed.ok && (parsed.reason === 'empty' || parsed.reason === 'not_found');
+    if (parsed.ok && (qty.ok || !this.settings.requireQty)) return { status: 'pending', parsed };
+    const noSku = !parsed.ok && (parsed.reason === 'empty' || parsed.reason === 'not_found') && parsed.candidates.length === 0;
     if (noSku && !qty.ok && qty.reason === 'missing') return { status: 'ignored', parsed, failure: parsed.reason };
     if (!parsed.ok) return { status: 'review', parsed, failure: parsed.reason };
     return { status: 'review', parsed, failure: qty.ok ? undefined : qty.reason === 'ambiguous' ? 'qty_ambiguous' : 'no_qty' };
@@ -660,7 +665,7 @@ export class Engine {
     const captionQty = extractQuantity(current.caption);
     const qty = rawQty === null || rawQty === undefined || Number.isNaN(rawQty) ? undefined : rawQty;
     if (qty !== undefined && qty < 0) throw new Error('invalid_qty');
-    if (!captionQty.ok && qty === undefined) throw new Error('qty_required');
+    if (this.settings.requireQty && !captionQty.ok && qty === undefined) throw new Error('qty_required');
     const t = await this.repo.updateTask(msgId, (cur) =>
       cur.status === 'review' || cur.status === 'failed' || cur.status === 'dismissed' || cur.status === 'ignored'
         ? { status: 'pending', sku: parsed.sku, manualSku: true, manualQty: qty, skuFailure: undefined, attempts: 0 }

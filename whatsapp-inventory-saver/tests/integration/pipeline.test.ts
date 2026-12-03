@@ -428,16 +428,18 @@ describe('images only', () => {
     await bridge.deliverBatch([
       wa.addMessage(CHAT, { caption: 'رقم الصنف 7392-205-2 العدد 6', image: jpeg(1) }),
       wa.addMessage(CHAT, { caption: 'رقم الصنف 7095 -1 العدد 5', image: jpeg(2) }),
-      wa.addMessage(CHAT, { caption: 'رقم الصنف 4040', image: jpeg(3) }), // no count → review
+      wa.addMessage(CHAT, { caption: 'رقم الصنف 4040', image: jpeg(3) }), // no count → still saved (count is optional)
+      wa.addMessage(CHAT, { caption: '7368-70', image: jpeg(5) }), // only a number → manual review
       wa.addMessage(CHAT, { caption: 'صورة عشوائية', image: jpeg(4) }), // random → ignored
     ]);
     await settle(h);
-    expect(dir.names()).toEqual(['7095-1.jpg', '7392-205-2.jpg']);
+    expect(dir.names()).toEqual(['4040.jpg', '7095-1.jpg', '7392-205-2.jpg']);
     expect(dir.names().some((n) => n.endsWith('.xlsx'))).toBe(false);
     expect((await h.repo.listFiles()).map((f) => [f.filename, f.source]).sort()).toEqual([
+      ['4040.jpg', 'written'],
       ['7095-1.jpg', 'written'],
       ['7392-205-2.jpg', 'written'],
     ]);
-    expect(h.engine.state.stats).toMatchObject({ saved: 2, missingSku: 1 });
+    expect(h.engine.state.stats).toMatchObject({ saved: 3, missingSku: 1 });
   });
 });
